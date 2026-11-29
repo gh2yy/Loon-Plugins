@@ -41,8 +41,8 @@ http-response ^https?:\/\/games\.mobileapi\.hupu\.com\/[^\/]+\/[^\/]+\/basketbal
 ^https:\/\/bbs\.mobileapi\.hupu\.com\/\d\/\d\.\d\.\d+\/bbsallapi\/tag\/v1\/heatTag reject-dict
 # 评分榜
 ^https:\/\/bbs\.mobileapi\.hupu\.com\/\d\/\d\.\d\.\d+\/bbsrankapi\/bff\/v1\/rating\/list reject-dict
-# 我的页面vip推广（并补删 redVipInfo 红单会员——树先生原规则未覆盖，抓包里为独立字段）
-^https:\/\/games\.mobileapi\.hupu\.com\/\d\/\d\.\d\.\d+\/bplapi\/user\/v1\/more response-body-json-jq 'del(.result.inviteInfo) | .result.vipInfo.hasVip = true | .result.redVipInfo.hasVip = true'
+# 我的页面vip推广：2026-11-29 按 8.1.9 抓包定案——橙色会员条文案就来自 vipInfo.textInfo/iconText（与截图逐字一致），hasVip 置 true 实测不撤条，改把 vipInfo/redVipInfo 整体置 null
+^https:\/\/games\.mobileapi\.hupu\.com\/\d\/\d\.\d\.\d+\/bplapi\/user\/v1\/more response-body-json-jq 'del(.result.inviteInfo) | .result.vipInfo = null | .result.redVipInfo = null'
 # 推荐页横幅广告
 ^https:\/\/games\.mobileapi\.hupu\.com\/\d\/\d\.\d\.\d+\/buffer\/hotList response-body-json-jq '.result.topBanner = []'
 # 专区顶部横幅
@@ -50,8 +50,8 @@ http-response ^https?:\/\/games\.mobileapi\.hupu\.com\/[^\/]+\/[^\/]+\/basketbal
 # 专区推荐tab
 ^https:\/\/bbs\.mobileapi\.hupu\.com\/\d\/\d\.\d\.\d+\/bbsallapi\/topics\/topicSquareDetail response-body-json-jq '.data.list |= map(select(.cate_id != -99))'
 # 我的页面底部菜单（并补删 advertisement 广告卡）
-# 我的页区块卡片：删「我的应用」multiIcon、广告 advertisement、播客订阅/评分插眼 subscribe（该区块的容器卡，内容数据 userspace 清空实测无效、壳仍渲染，改删容器卡）
-^https:\/\/bbs\.mobileapi\.hupu\.com\/\d\/\d\.\d\.\d+\/bbsallapi\/lego\/data response-body-json-jq '.data.cards |= map(select(.code != "multiIcon" and .code != "advertisement" and .code != "subscribe"))'
+# 我的页区块卡片：删「我的应用」multiIcon、广告 advertisement、播客订阅/评分插眼 subscribe（该区块的容器卡，内容数据 userspace 清空实测无效、壳仍渲染，改删容器卡）；2026-11-29 补 userScore（8.1.9 抓包定案：「我的评分记录」整块就是这张空壳容器卡，内容由客户端填充，删卡即整块消失）
+^https:\/\/bbs\.mobileapi\.hupu\.com\/\d\/\d\.\d\.\d+\/bbsallapi\/lego\/data response-body-json-jq '.data.cards |= map(select(.code != "multiIcon" and .code != "advertisement" and .code != "subscribe" and .code != "userScore"))'
 # NBA页签到活动（并补删 adBanner 广告组件）
 ^https:\/\/games\.mobileapi\.hupu\.com\/\d\/\d\.\d\.\d+\/bplbffapi\/device\/v1\/nav\/content response-body-json-jq '.result.components |= map(select(.order != 5 and .code != "adBanner"))'
 # 虎扑广场顶部话题
