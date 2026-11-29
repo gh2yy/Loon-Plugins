@@ -1,14 +1,8 @@
-// WCBlack.m — 微信深色模式纯黑背景 v8.41 (2026-11-29)：v8.40 诊断定案
-// 钩子装对了类（UIView）、tint 也拿到了（attachBarBlur 浅 #E5E5E5 a0.50 /
-// 深 #010101 a0.63），但调用栈作用域只命中 1 次、底栏未命中。本版作用
-// 域改标记法（控制器 init 期间置线程标记）+ 视图层级兜底，诊断保留一版。
-// v8.40：v8.39 实测浅色
-// 模式下底栏仍发白——漏斗钩子可能没装对类、或 tint 动态色盖住效果。
-// 本版：运行时枚举找漏斗宿主类、tint 一并钉深色值、加内存诊断（设置页
-// 第 4 区，不落盘）。实测定案后撤诊断出定版。
-// v8.39：图片预览页栏
-// 毛玻璃改源头修法（钩动态毛玻璃安装点、浅色变体换深色变体），治浅色
-// 模式下栏发白白字看不清与深色下首次打开漏黑；撤 v8.32/33 布局强涂。
+// WCBlack.m — 微信深色模式纯黑背景 v8.42 (2026-11-29)：回到 v8.33 的
+// 预览页定点置深方法（钩 MMImagePreviewBrowserController 布局、直接置深
+// _blurView/_bottomBar/已选缩略图条），去掉深色模式门——浅色模式下该页
+// 栏发白、白字看不清，同样置深。v8.39–41 的动态毛玻璃漏斗实验整段撤除
+// （作用域判定不可靠、强制漏到全 App），漏斗结论留档于 v8.40/41 源码。
 // v8.38：收尾版。撤下
 // 公众号列表/详情两个占位模块与整段临时颜色诊断。诊断结论：两页卡片色
 // （约 #191919）不经微信原生取色——列表页是 Flutter 自绘、详情页是网页
@@ -90,7 +84,7 @@
 
 static os_log_t WCLog(void) {
     static os_log_t l; static dispatch_once_t once;
-    dispatch_once(&once, ^{ l = os_log_create("com.nova.wcblack", "v8.41"); });
+    dispatch_once(&once, ^{ l = os_log_create("com.nova.wcblack", "v8.42"); });
     return l;
 }
 
@@ -1329,33 +1323,6 @@ static NSString *WCHexOfColorIn(UIColor *c, UITraitCollection *tc) {
     return [NSString stringWithFormat:@"#%02X%02X%02X a%.2f", (int)lrint(r * 255), (int)lrint(g * 255), (int)lrint(b * 255), a];
 }
 static NSString *WCHexOfColor(UIColor *c) { return WCHexOfColorIn(c, WCDarkTrait()); }
-
-// v8.40 临时诊断：只存内存（不落盘、无启动期读存储——避开 v8.34–36 的
-// 持久化闪退），设置页第 4 区展示、点行复制。定版时整段撤除。
-static NSMutableArray<NSString *> *gWCDiagLines = nil;
-static NSLock *gWCDiagLock = nil;
-static void WCDiagInit(void) {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        gWCDiagLines = [[NSMutableArray alloc] init];
-        gWCDiagLock = [[NSLock alloc] init];
-    });
-}
-static void WCDiagLog(NSString *line) {
-    if (!line) return;
-    WCDiagInit();
-    [gWCDiagLock lock];
-    [gWCDiagLines addObject:line];
-    while (gWCDiagLines.count > 80) [gWCDiagLines removeObjectAtIndex:0];
-    [gWCDiagLock unlock];
-}
-static NSString *WCDiagText(void) {
-    WCDiagInit();
-    [gWCDiagLock lock];
-    NSString *t = gWCDiagLines.count ? [gWCDiagLines componentsJoinedByString:@"\n"] : @"(no records yet: open an image preview first, then come back)";
-    [gWCDiagLock unlock];
-    return t;
-}
 static IMP WCSwap(Class cls, SEL sel, IMP newImp) {
     if (!cls) return NULL;
     Method m = class_getInstanceMethod(cls, sel);
@@ -1942,21 +1909,19 @@ static UIColor *WC_Proxy_colorInStyle(id self, SEL _cmd, long style) {
     [[NSNotificationCenter defaultCenter] postNotificationName:@"WCBlackConfigChanged" object:nil];
 }
 - (CGFloat)tableView:(UITableView *)tv heightForRowAtIndexPath:(NSIndexPath *)ip {
-    return ip.section == 3 ? 300 : 44;
+    return 44;
 }
 - (void)dealloc { [[NSNotificationCenter defaultCenter] removeObserver:self]; }
 
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return 4; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return 3; }
 - (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s {
     if (s == 0) return 1;
     if (s == 2) return 1;
-    if (s == 3) return 1;
     return (NSInteger)WCModules().count;
 }
 - (NSString *)tableView:(UITableView *)tv titleForHeaderInSection:(NSInteger)s {
     if (s == 0) return @"总开关";
     if (s == 2) return @"其他";
-    if (s == 3) return @"诊断（v8.41 临时，点行复制）";
     return @"各模块颜色（仅深色模式生效）";
 }
 - (NSString *)tableView:(UITableView *)tv titleForFooterInSection:(NSInteger)s {
@@ -1977,13 +1942,6 @@ static UIColor *WC_Proxy_colorInStyle(id self, SEL _cmd, long style) {
         cell.textLabel.text = @"启用 WCBlack";
         cell.detailTextLabel.text = WCEnabled() ? @"开" : @"关";
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-        cell.accessoryView = nil;
-    } else if (ip.section == 3) {
-        cell.textLabel.text = WCDiagText();
-        cell.textLabel.numberOfLines = 0;
-        cell.textLabel.font = [UIFont systemFontOfSize:11];
-        cell.detailTextLabel.text = nil;
-        cell.accessoryType = UITableViewCellAccessoryNone;
         cell.accessoryView = nil;
     } else if (ip.section == 2) {
         cell.textLabel.text = @"隐藏分割线";
@@ -2011,10 +1969,6 @@ static UIColor *WC_Proxy_colorInStyle(id self, SEL _cmd, long style) {
 }
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [tv deselectRowAtIndexPath:ip animated:YES];
-    if (ip.section == 3) {
-        [UIPasteboard generalPasteboard].string = WCDiagText();
-        return;
-    }
     if (ip.section == 2) {
         BOOL on = !WCHideSep();
         [[NSUserDefaults standardUserDefaults] setBool:on forKey:kWCHideSepKey];
@@ -2100,7 +2054,7 @@ static void WCEnsureRegistered(void) {
         @try { t = [p valueForKey:@"title"]; } @catch (id e) { t = nil; }
         if ([t containsString:@"WCBlack"]) {
             gRegistered = YES;
-            os_log(WCLog(), "[WCBlack] v8.41 registered in plugin list");
+            os_log(WCLog(), "[WCBlack] v8.42 registered in plugin list");
             break;
         }
     }
@@ -2157,12 +2111,9 @@ static void WCInstallVCTraitHook(void) {
 // onOriginImageCheck 原图、OnSend 发送、_blurView/_bottomBar），
 // MsgImgPickerPreviewViewController 是另一入口的旧预览页。改钩前者
 // 的 _blurView（getter）与 _bottomBar（KVC 兜底），旧钩保留无害。
-// v8.39：浏览器页改走源头（见 WC_UIView_addDynamicBlur），其布局钩
-// 与 _blurView/_bottomBar/缩略图条的定点置深整段撤除——缩略图条本体
-// 透明（configCollectionView 里设 clearColor），透出的就是 _blurView，
-// 毛玻璃在源头变深后它自然跟着深。下面只剩旧预览页的 footerBkg。
 static char kWCForcedEffectKey;
 static IMP gO_PreviewLayout = NULL;
+static IMP gO_BrowserLayout = NULL;
 static void WCDeepDarkenEffectViews(UIView *v, UIColor *cover, int depth) {
     if (!v || depth > 6) return;
     if ([v isKindOfClass:[UIVisualEffectView class]]) {
@@ -2178,148 +2129,54 @@ static void WCDeepDarkenEffectViews(UIView *v, UIColor *cover, int depth) {
     for (UIView *sub in v.subviews) WCDeepDarkenEffectViews(sub, cover, depth + 1);
 }
 static void WCFixPreviewBottom(UIViewController *s) {
-    if (!gWCWeChatDark) return;
     UIColor *bg = WCConfigColor(@"bg");
     if (!bg) return;
-    if ([s respondsToSelector:@selector(footerBkg)]) {
+    // v8.42：浏览器预览页（blurView 分支）不再要求深色模式——该页本身
+    // 写死深色（按钮文字恒白），浅色模式下栏发白同样要置深，沿用
+    // v8.32/33 已实测的定点置深。旧预览页 footerBkg 保持只在深色下。
+    if (gWCWeChatDark && [s respondsToSelector:@selector(footerBkg)]) {
         UIView *footer = [s performSelector:@selector(footerBkg)];
         if (footer) WCDeepDarkenEffectViews(footer, bg, 0);
+    }
+    if ([s respondsToSelector:@selector(blurView)]) {
+        UIView *blur = [s performSelector:@selector(blurView)];
+        if (blur) {
+            if (blur.backgroundColor != bg) blur.backgroundColor = bg;
+            WCDeepDarkenEffectViews(blur, bg, 0);
+        }
+        @try {
+            UIView *bar = [s valueForKey:@"bottomBar"];
+            if (bar && bar != blur) WCDeepDarkenEffectViews(bar, bg, 0);
+        } @catch (id e) {}
+        // v8.33：已选缩略图条是独立的 MMAssetSelectedCollectionView
+        // （ivar m_selectedCollectionView，无 getter，KVC 直取 ivar），
+        // 不在 _blurView/_bottomBar 里，v8.32 只压黑了操作行、它还亮着
+        // （实测操作行 (9,9,9)、缩略图条 (197,197,197)）。
+        @try {
+            UIView *strip = [s valueForKey:@"m_selectedCollectionView"];
+            if (strip) {
+                if (strip.backgroundColor != bg) strip.backgroundColor = bg;
+                WCDeepDarkenEffectViews(strip, bg, 0);
+                for (UIView *sub in strip.subviews)
+                    if ([sub isKindOfClass:[UICollectionView class]] && sub.backgroundColor != bg)
+                        sub.backgroundColor = bg;
+            }
+        } @catch (id e) {}
     }
 }
 static void WC_Preview_layout(UIViewController *s, SEL c) {
     ((void (*)(id, SEL))gO_PreviewLayout)(s, c);
     WCFixPreviewBottom(s);
 }
-static IMP gO_DynBlur = NULL;
-// v8.41：作用域改标记法。v8.40 诊断定案：钩子装对了（host=UIView），
-// 但调用栈判定只命中 1 次、底栏那次没命中（栈帧不可靠）。改在
-// MMImagePreviewBrowserController 的 initBottomBar / initBackgroundView /
-// layoutBottomBarExtra 执行期间置线程标记，漏斗钩子认标记；另加视图
-// 层级兜底（self 已挂在该页视图树里时也算）。
-static NSString *const kWCPreviewInitKey = @"WCBlackInPreviewBarInit";
-static void WCPreviewFlagPush(void) {
-    NSMutableDictionary *td = [[NSThread currentThread] threadDictionary];
-    td[kWCPreviewInitKey] = @([td[kWCPreviewInitKey] intValue] + 1);
-}
-static void WCPreviewFlagPop(void) {
-    NSMutableDictionary *td = [[NSThread currentThread] threadDictionary];
-    int v = [td[kWCPreviewInitKey] intValue] - 1;
-    td[kWCPreviewInitKey] = @(v > 0 ? v : 0);
-}
-static BOOL WCPreviewFlagOn(void) {
-    return [[[NSThread currentThread] threadDictionary][kWCPreviewInitKey] intValue] > 0;
-}
-static BOOL WCViewInPreview(UIView *v) {
-    UIResponder *r = v;
-    int guard = 0;
-    while (r && guard++ < 40) {
-        if ([r isKindOfClass:NSClassFromString(@"MMImagePreviewBrowserController")]) return YES;
-        r = r.nextResponder;
-    }
-    return NO;
-}
-static IMP gO_InitBottomBar = NULL, gO_InitBgView = NULL, gO_LayoutBottomExtra = NULL;
-static void WC_PV_initBottomBar(id s, SEL c) { WCPreviewFlagPush(); ((void (*)(id, SEL))gO_InitBottomBar)(s, c); WCPreviewFlagPop(); }
-static void WC_PV_initBgView(id s, SEL c) { WCPreviewFlagPush(); ((void (*)(id, SEL))gO_InitBgView)(s, c); WCPreviewFlagPop(); }
-static void WC_PV_layoutBottomExtra(id s, SEL c) { WCPreviewFlagPush(); ((void (*)(id, SEL))gO_LayoutBottomExtra)(s, c); WCPreviewFlagPop(); }
-static IMP gWCInitBottomBarIMP = NULL, gWCInitBgViewIMP = NULL;
-static BOOL WCInPreviewBarInit(void) {
-    NSArray *addrs = [NSThread callStackReturnAddresses];
-    NSUInteger n = addrs.count < 18 ? addrs.count : 18;
-    for (NSUInteger i = 0; i < n; i++) {
-        uintptr_t a = (uintptr_t)[addrs[i] unsignedLongLongValue];
-        if (gWCInitBottomBarIMP && a >= (uintptr_t)gWCInitBottomBarIMP && a < (uintptr_t)gWCInitBottomBarIMP + 0x1C00) return YES;
-        if (gWCInitBgViewIMP && a >= (uintptr_t)gWCInitBgViewIMP && a < (uintptr_t)gWCInitBgViewIMP + 0x400) return YES;
-    }
-    return NO;
-}
-static int gWCDynLogCount = 0;
-static void WC_UIView_addDynamicBlur(id self, SEL _cmd, NSInteger lightEffect, NSInteger darkEffect, NSInteger lightBar, NSInteger darkBar, id tint) {
-    // v8.39 源头修法：预览页（MMImagePreviewBrowserController）的顶/底栏
-    // 毛玻璃走 UIView(BlurEffect) 的动态毛玻璃——同时备浅/深两套变体，
-    // 按微信内部深浅状态选装、并注册观察者随状态切换。该页本身写死深色
-    // （按钮文字恒白），浅色模式下栏被装成浅色变体 → 白字看不清；深色
-    // 模式下又会把 v8.32/33 布局后的强涂换回去。这里在安装点把浅色
-    // 变体替换成深色变体（仅当调用栈来自该页 initBottomBar /
-    // initBackgroundView 时），观察者日后怎么切都还是深色。
-    BOOL flag = WCPreviewFlagOn();
-    BOOL hier = [self isKindOfClass:[UIView class]] && WCViewInPreview((UIView *)self);
-    BOOL scope = flag || hier || (gWCInitBottomBarIMP && WCInPreviewBarInit());
-    if (gWCDynLogCount < 60) {
-        gWCDynLogCount++;
-        NSString *tintInfo = @"nil";
-        if ([tint isKindOfClass:[UIColor class]]) {
-            tintInfo = [NSString stringWithFormat:@"%@ L%@ D%@", NSStringFromClass([tint class]),
-                        WCHexOfColorIn((UIColor *)tint, WCLightTrait()), WCHexOfColorIn((UIColor *)tint, WCDarkTrait())];
-            if ([tint respondsToSelector:@selector(colorInDarkMode)]) {
-                id dm = [(id)tint colorInDarkMode];
-                if ([dm isKindOfClass:[UIColor class]])
-                    tintInfo = [tintInfo stringByAppendingFormat:@" cDM%@", WCHexOfColorIn((UIColor *)dm, WCDarkTrait())];
-            }
-        } else if (tint) {
-            tintInfo = NSStringFromClass([tint class]);
-        }
-        WCDiagLog([NSString stringWithFormat:@"dyn#%d scope=%d f=%d h=%d self=%@ fx=%ld/%ld tint=%@", gWCDynLogCount, scope, flag, hier, NSStringFromClass([self class]), (long)lightEffect, (long)darkEffect, tintInfo]);
-    }
-    if (WCEnabled() && scope) {
-        WCDiagLog([NSString stringWithFormat:@"  -> FORCED for %@ (f=%d h=%d)", NSStringFromClass([self class]), flag, hier]);
-        // v8.40：tint 一并钉死——v8.39 只换效果变体，栏仍发白，疑为 tint
-        // （attachBarBlur 的动态色）按浅色解析后盖在效果上。优先用微信
-        // 自己的 colorInDarkMode 取深色值，没有再按 trait 解析。
-        id pin = tint;
-        if ([tint respondsToSelector:@selector(colorInDarkMode)]) {
-            id dm = [(id)tint colorInDarkMode];
-            if ([dm isKindOfClass:[UIColor class]]) pin = dm;
-        } else if ([tint isKindOfClass:[UIColor class]]) {
-            pin = [(UIColor *)tint resolvedColorWithTraitCollection:WCDarkTrait()];
-        }
-        ((void (*)(id, SEL, NSInteger, NSInteger, NSInteger, NSInteger, id))gO_DynBlur)(self, _cmd, darkEffect, darkEffect, darkBar, darkBar, pin);
-        return;
-    }
-    ((void (*)(id, SEL, NSInteger, NSInteger, NSInteger, NSInteger, id))gO_DynBlur)(self, _cmd, lightEffect, darkEffect, lightBar, darkBar, tint);
+static void WC_Browser_layout(UIViewController *s, SEL c) {
+    ((void (*)(id, SEL))gO_BrowserLayout)(s, c);
+    WCFixPreviewBottom(s);
 }
 static void WCInstallPreviewHook(void) {
     Class c = NSClassFromString(@"MsgImgPickerPreviewViewController");
     if (c && !gO_PreviewLayout) gO_PreviewLayout = WCSwapOwn(c, @selector(viewDidLayoutSubviews), (IMP)WC_Preview_layout);
     Class b = NSClassFromString(@"MMImagePreviewBrowserController");
-    if (b) {
-        Method m1 = class_getInstanceMethod(b, @selector(initBottomBar));
-        if (m1) gWCInitBottomBarIMP = method_getImplementation(m1);
-        Method m2 = class_getInstanceMethod(b, @selector(initBackgroundView));
-        if (m2) gWCInitBgViewIMP = method_getImplementation(m2);
-        if (!gO_InitBottomBar) gO_InitBottomBar = WCSwapOwn(b, @selector(initBottomBar), (IMP)WC_PV_initBottomBar);
-        if (!gO_InitBgView) gO_InitBgView = WCSwapOwn(b, @selector(initBackgroundView), (IMP)WC_PV_initBgView);
-        if (!gO_LayoutBottomExtra) gO_LayoutBottomExtra = WCSwapOwn(b, @selector(layoutBottomBarExtra), (IMP)WC_PV_layoutBottomExtra);
-    }
-    if (!gO_DynBlur) {
-        // v8.40：漏斗方法挂在哪个类上以运行时为准（v8.39 假定 UIView，
-        // 若分类挂在子类上则根本没装上）。先查常见候选，没有再全类枚举
-        // 找真正实现它的类。
-        SEL dynSel = @selector(addDynamicBlurEffect:darkEffect:lightBarStyle:darkBarStyle:tintColor:);
-        Class host = Nil;
-        for (Class cand in @[[UIView class], [UIVisualEffectView class], [UIToolbar class]]) {
-            if (class_getInstanceMethod(cand, dynSel)) { host = cand; break; }
-        }
-        if (!host) {
-            unsigned int n = 0;
-            Class *all = objc_copyClassList(&n);
-            for (unsigned int i = 0; i < n && !host; i++) {
-                unsigned int mc = 0;
-                Method *ml = class_copyMethodList(all[i], &mc);
-                for (unsigned int j = 0; j < mc; j++) {
-                    if (method_getName(ml[j]) == dynSel) { host = all[i]; break; }
-                }
-                if (ml) free(ml);
-            }
-            if (all) free(all);
-        }
-        if (host) {
-            gO_DynBlur = WCSwap(host, dynSel, (IMP)WC_UIView_addDynamicBlur);
-            WCDiagLog([NSString stringWithFormat:@"install: host=%@ bottomIMP=%p bgIMP=%p", NSStringFromClass(host), gWCInitBottomBarIMP, gWCInitBgViewIMP]);
-        } else {
-            WCDiagLog(@"install: funnel NOT FOUND");
-        }
-    }
+    if (b && !gO_BrowserLayout) gO_BrowserLayout = WCSwapOwn(b, @selector(viewDidLayoutSubviews), (IMP)WC_Browser_layout);
 }
 
 static void WCInstall(void) {
