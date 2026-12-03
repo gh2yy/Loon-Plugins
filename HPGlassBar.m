@@ -1,4 +1,6 @@
-// HPGlassBar.m — 虎扑悬浮底栏 v12.1 (2026-11-27)：v12 原样 + 场景桥接嫁接，仅此而已；无任何滑动隐藏逻辑。
+// HPGlassBar.m — 虎扑悬浮底栏 v14v (2026-12-03)：v12.1 基线不动的验证版——照 Telegram 的公开用法
+// 驱动系统私有 _UILiquidLensView 作选中透镜（常驻选中槽位、按下 lifted 隆起、松手落回），
+// 透镜不可用时自动回落 v12.1 的闪现透镜行为。本版只验证「原生透镜在本宿主里活不活」，不带拖动跟手。
 // 沿革：v1 挂错类零反应；v2 挂对 Swift 真底栏但玻璃自拼、槽位自算差 34pt；v3 修位置；v4 照 XHSNative
 //   plateOn 配方重做玻璃盘并过滤隐藏 button；v5 按用户定的做法重构按钮层（同 XHSNative 的 rebuildTabs 路线）：
 //   自建按钮复制原按钮的图标/标题/颜色/内部布局，原按钮隐藏；点击不走原按钮的触摸，直接调底栏自己的
@@ -215,6 +217,106 @@ static void HPFlashLens(UIView *bar, CGRect lensFrame) {
     });
 }
 
+#pragma mark - 原生液态透镜（v14v 验证：照 Telegram 公开用法驱动 _UILiquidLensView）
+// 配方来源：Telegram 开源代码对 _UILiquidLensView 的用法（Livsy 拆解文复原）：
+// initWithRestingBackground: 创建（resting 背景 = 白 α.38 + 白 α.55 描边），随后
+// setStyle:1 / setWarpsContentBelow:YES / KVC restingBackgroundColor；状态切换走
+// setLifted:animated:alongsideAnimations:completion:，在 alongside 里改 bounds/center。
+// 本版不接 liftedContent/punchout（图标由自建按钮自理，透镜只作玻璃本体验证）。
+// 全部调用做 respondsToSelector + @try 防护，任一步失败即标记不可用、回落闪现透镜。
+
+static char kNativeLensKey;
+static char kNativeLensStateKey; // 0 未试 / 1 可用 / 2 不可用
+static char kNativeLiftedKey;
+static char kNativeRestFrameKey;
+
+static void HPCallLensBool(id obj, NSString *selName, BOOL val) {
+    SEL s = NSSelectorFromString(selName);
+    if (!obj || ![obj respondsToSelector:s]) return;
+    IMP imp = [obj methodForSelector:s];
+    ((void (*)(id, SEL, BOOL))imp)(obj, s, val);
+}
+static void HPCallLensInt(id obj, NSString *selName, int val) {
+    SEL s = NSSelectorFromString(selName);
+    if (!obj || ![obj respondsToSelector:s]) return;
+    IMP imp = [obj methodForSelector:s];
+    ((void (*)(id, SEL, int))imp)(obj, s, val);
+}
+
+static UIView *HPEnsureNativeLens(UIView *bar) {
+    NSNumber *state = objc_getAssociatedObject(bar, &kNativeLensStateKey);
+    if (state) return state.integerValue == 1 ? objc_getAssociatedObject(bar, &kNativeLensKey) : nil;
+    UIView *lens = nil;
+    @try {
+        Class cls = NSClassFromString(@"_UILiquidLensView");
+        if (cls) {
+            UIView *resting = [[UIView alloc] initWithFrame:CGRectZero];
+            resting.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.38];
+            resting.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.55].CGColor;
+            resting.layer.borderWidth = 1.0;
+            id alloced = ((id (*)(id, SEL))objc_msgSend)(cls, @selector(alloc));
+            SEL initSel = NSSelectorFromString(@"initWithRestingBackground:");
+            if (alloced && [alloced respondsToSelector:initSel])
+                lens = ((id (*)(id, SEL, id))objc_msgSend)(alloced, initSel, resting);
+            [resting release];
+        }
+        if (lens) {
+            HPCallLensInt(lens, @"setStyle:", 1);
+            HPCallLensBool(lens, @"setWarpsContentBelow:", YES);
+            @try { [lens setValue:[UIColor colorWithWhite:1.0 alpha:0.38] forKey:@"restingBackgroundColor"]; }
+            @catch (NSException *e) { }
+            lens.userInteractionEnabled = NO;
+            lens.hidden = YES;
+            [bar addSubview:lens];
+            objc_setAssociatedObject(bar, &kNativeLensKey, lens, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [lens release];
+        }
+    } @catch (NSException *e) {
+        NSLog(@"[HPGlass] v14v native lens create exception: %@", e);
+        lens = nil;
+    }
+    objc_setAssociatedObject(bar, &kNativeLensStateKey, @(lens ? 1 : 2), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSLog(@"[HPGlass] v14v native lens: %@", lens ? @"READY" : @"UNAVAILABLE");
+    return lens;
+}
+
+static void HPSetLensLiftedTo(UIView *bar, BOOL lifted, CGPoint center, CGSize size) {
+    UIView *lens = objc_getAssociatedObject(bar, &kNativeLensKey);
+    if (!lens) return;
+    SEL s = NSSelectorFromString(@"setLifted:animated:alongsideAnimations:completion:");
+    if (![lens respondsToSelector:s]) return;
+    objc_setAssociatedObject(bar, &kNativeLiftedKey, @(lifted), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    IMP imp = [lens methodForSelector:s];
+    void (^along)(void) = ^{
+        lens.bounds = CGRectMake(0, 0, size.width, size.height);
+        lens.center = center;
+    };
+    @try {
+        ((void (*)(id, SEL, BOOL, BOOL, id, id))imp)(lens, s, lifted, YES, along, nil);
+    } @catch (NSException *e) {
+        NSLog(@"[HPGlass] v14v setLifted exception: %@", e);
+    }
+}
+
+static void HPNativeLensPress(UIView *bar, CGRect slotFrame) {
+    if (!objc_getAssociatedObject(bar, &kNativeLensKey)) return;
+    objc_setAssociatedObject(bar, &kNativeRestFrameKey, [NSValue valueWithCGRect:slotFrame],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    HPSetLensLiftedTo(bar, YES,
+                      CGPointMake(CGRectGetMidX(slotFrame), CGRectGetMidY(slotFrame)),
+                      CGSizeMake(slotFrame.size.width + 10, slotFrame.size.height + 8));
+}
+
+static void HPNativeLensRelease(UIView *bar) {
+    UIView *lens = objc_getAssociatedObject(bar, &kNativeLensKey);
+    if (!lens) return;
+    NSNumber *lifted = objc_getAssociatedObject(bar, &kNativeLiftedKey);
+    if (!lifted.boolValue) return;
+    NSValue *v = objc_getAssociatedObject(bar, &kNativeRestFrameKey);
+    CGSize size = v ? v.CGRectValue.size : lens.bounds.size;
+    HPSetLensLiftedTo(bar, NO, lens.center, size);
+}
+
 @interface HPGlassButton : UIControl
 @property (nonatomic, retain) UIImageView *iconView;
 @property (nonatomic, retain) UIImageView *borderView;
@@ -274,11 +376,21 @@ static void HPFlashLens(UIView *bar, CGRect lensFrame) {
 }
 - (void)hpDown {
     self.iconView.alpha = 0.55;
-    if (self.bar) HPFlashLens(self.bar, CGRectInset(self.frame, 4, 5)); // 焦点只在点击时展示
+    if (self.bar) {
+        // v14v：原生透镜可用时按下即 lifted 隆起到本槽位；否则走 v12 的闪现透镜
+        if (objc_getAssociatedObject(self.bar, &kNativeLensKey))
+            HPNativeLensPress(self.bar, CGRectInset(self.frame, 4, 5));
+        else
+            HPFlashLens(self.bar, CGRectInset(self.frame, 4, 5));
+    }
 }
-- (void)hpUp { self.iconView.alpha = 1.0; }
+- (void)hpUp {
+    self.iconView.alpha = 1.0;
+    if (self.bar) HPNativeLensRelease(self.bar);
+}
 - (void)hpTapped {
     self.iconView.alpha = 1.0;
+    if (self.bar) HPNativeLensRelease(self.bar);
     UIView *bar = self.bar;
     UIView *orig = self.origButton;
     if (bar && orig && [bar respondsToSelector:@selector(didClickedWithButton:)])
@@ -372,6 +484,7 @@ static void HPLayoutSwiftBar(UIView *bar, Class btnCls) {
     if (btns.count == 0) return;
     HPEnsurePlates(bar);
     HPHideBarBackground(bar, btns);
+    UIView *nativeLens = HPEnsureNativeLens(bar);
 
     // 按钮集合签名（指针序列）变了才重建自建行
     NSMutableString *sig = [NSMutableString string];
@@ -438,14 +551,28 @@ static void HPLayoutSwiftBar(UIView *bar, Class btnCls) {
     HPSetPlateFrame(capsule, capRect);
     HPApplyCapsuleShadow(capsule);
     CGFloat lensH = capH - 10;
-    HPSetPlateFrame(lens, CGRectMake(capX + 12 + (CGFloat)sel * slotW + 4,
-                                     capY + (capH - lensH) / 2, slotW - 8, lensH));
-    // 透镜不常驻：布局只管把它放到选中槽位，显隐由点击闪现控制（闪现中则不干预）
-    NSNumber *flashing = objc_getAssociatedObject(bar, &kLensFlashActiveKey);
-    if (!flashing.boolValue) { lens.hidden = YES; lens.alpha = 0.0; }
+    CGRect slotFrame = CGRectMake(capX + 12 + (CGFloat)sel * slotW + 4,
+                                  capY + (capH - lensH) / 2, slotW - 8, lensH);
+    HPSetPlateFrame(lens, slotFrame);
+    if (nativeLens) {
+        // v14v：原生透镜常驻选中槽位，闪现透镜退场；lifted 中布局只挪中心、不动尺寸
+        lens.hidden = YES; lens.alpha = 0.0;
+        NSNumber *lifted = objc_getAssociatedObject(bar, &kNativeLiftedKey);
+        if (lifted.boolValue) {
+            nativeLens.center = CGPointMake(CGRectGetMidX(slotFrame), CGRectGetMidY(slotFrame));
+        } else {
+            nativeLens.frame = slotFrame;
+        }
+        nativeLens.hidden = NO;
+    } else {
+        // 透镜不常驻：布局只管把它放到选中槽位，显隐由点击闪现控制（闪现中则不干预）
+        NSNumber *flashing = objc_getAssociatedObject(bar, &kLensFlashActiveKey);
+        if (!flashing.boolValue) { lens.hidden = YES; lens.alpha = 0.0; }
+    }
 
     // 层级：胶囊 < 透镜 < 自建按钮
     [bar bringSubviewToFront:lens];
+    if (nativeLens) [bar bringSubviewToFront:nativeLens];
     for (HPGlassButton *gb in row) [bar bringSubviewToFront:gb];
 }
 
@@ -564,7 +691,7 @@ static void HPInstall(void) {
         gOrigObjcReload = HPSwap(gObjcBarCls, @selector(reloadImageAndTitles), (IMP)HP_ObjcBar_reload);
     }
     gInstalled = any;
-    NSLog(@"[HPGlass] v12.1 install: swiftBar=%@ swiftBtn=%@ objcBar=%@ installed=%d",
+    NSLog(@"[HPGlass] v14v install: swiftBar=%@ swiftBtn=%@ objcBar=%@ installed=%d",
           gSwiftBarCls, gSwiftBtnCls, gObjcBarCls, gInstalled);
 }
 
