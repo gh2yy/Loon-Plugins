@@ -21,6 +21,10 @@
 		{
 			"name": "极氪",
 			"url": "https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/icon/zeekr.png"
+		},
+		{
+			"name": "中国移动",
+			"url": "https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/icon/chinamobile.png"
 		}
 	]
 }
