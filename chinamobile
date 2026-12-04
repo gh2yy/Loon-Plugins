@@ -1,0 +1,35 @@
+#!name = 中国移动净化
+#!desc = 中国移动 App 去广告/净化：去开屏、首页与我的页营销、弹窗、底部栏爱购/娱乐换空白页、和包广告（原 QX 墨鱼版转 Loon）
+#!author = ddgksf2013（墨鱼手记），Loon 转换 gh2yy/Muse
+#!date = 2026-12-04
+#!tag = 中国移动,去广告
+#!version = 1.0.2-loon1
+
+# 上游：https://ddgksf2013.top/rewrite/ChinaMobileAds.conf（QX，V1.0.2，2026-12-04）
+# 转换说明（原 16 条复写一条不少）：
+# - script-response-body 11 条 -> [Script] http-response，requires-body=true（正文是 Base64 字符串、自带 AES 解密，非二进制 body，不开 binary-body-mode）
+# - script-echo-response 2 条 -> [Script] http-request：原脚本的 $done({status:'HTTP/1.1 200 OK',...}) 是 QX 写法，Loon 版脚本已改成 $done({response:{status:200,...}})
+# - jsonjq-response-body 3 条 -> Loon 无 jq 语法，等价翻译进 ChinaMobileAds-jq-loon.js（本地模拟已验：删 adPosId=66283、banner 清空 list、corner 只留 angularContent 非非空字符串项）
+# - 主脚本另改一处：$response 状态码 QX 叫 statusCode、Loon 叫 status，Loon 版两者都认（本地模拟已验：明文 JSON 与 x-pen=14 加密正文两条路径、两种状态字段都能改写，导航爱购/娱乐被换成空白页占位）
+# - 待真机实测，未实测前不算定版。
+
+[Script]
+http-request ^https:\/\/ddgksf2013\.top\/__qx_chinamobile_blank__\/(aigou|entertainment)(\?|$) script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/ChinaMobileAds-loon.js, timeout=10, tag=中国移动-空白页占位
+http-request ^https:\/\/dev\.coc\.10086\.cn\/coc3\/canvas\/rightsmarket-h5-canvas\/online\/home\?([^#]*&)?channelCode=P00000008211(&|$) script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/ChinaMobileAds-loon.js, timeout=10, tag=中国移动-权益商城空白页
+http-response ^https:\/\/client\.app\.coc\.10086\.cn\/biz-orange\/DN\/init\/startInit script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/ChinaMobileAds-loon.js, requires-body=true, timeout=10, tag=中国移动-启动净化
+http-response ^https:\/\/client\.app\.coc\.10086\.cn\/biz-orange\/DN\/bottomNavigationService\/getNavigationInfo script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/ChinaMobileAds-loon.js, requires-body=true, timeout=10, tag=中国移动-底部导航净化
+http-response ^https:\/\/client\.app\.coc\.10086\.cn\/biz-orange\/DN\/init\/getNavigation script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/ChinaMobileAds-loon.js, requires-body=true, timeout=10, tag=中国移动-初始导航净化
+http-response ^https:\/\/client\.app\.coc\.10086\.cn\/biz-orange\/DN\/homePage\/getTopAreaList script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/ChinaMobileAds-loon.js, requires-body=true, timeout=10, tag=中国移动-首页净化
+http-response ^https:\/\/client\.app\.coc\.10086\.cn\/biz-orange\/DN\/myPageNew\/getMyPageNew script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/ChinaMobileAds-loon.js, requires-body=true, timeout=10, tag=中国移动-我的页净化
+http-response ^https:\/\/client\.app\.coc\.10086\.cn\/biz-orange\/DN\/mypage\/getMyPageWaterFall script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/ChinaMobileAds-loon.js, requires-body=true, timeout=10, tag=中国移动-我的页瀑布流净化
+http-response ^https:\/\/client\.app\.coc\.10086\.cn\/biz-orange\/DN\/multipleInterfaces\/aggregationData script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/ChinaMobileAds-loon.js, requires-body=true, timeout=10, tag=中国移动-聚合弹窗净化
+http-response ^https:\/\/client\.app\.coc\.10086\.cn\/biz-orange\/DN\/homepagePopup\/getSortInfo script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/ChinaMobileAds-loon.js, requires-body=true, timeout=10, tag=中国移动-首页弹窗排序净化
+http-response ^https:\/\/client\.app\.coc\.10086\.cn\/biz-orange\/DN\/dropsAdverService\/getDropsAdverNew script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/ChinaMobileAds-loon.js, requires-body=true, timeout=10, tag=中国移动-悬浮广告净化
+http-response ^https:\/\/apm\.app\.coc\.10086\.cn\/biz-orange\/DN\/titleBar\/getMetaverse script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/ChinaMobileAds-loon.js, requires-body=true, timeout=10, tag=中国移动-标题栏净化
+http-response ^https:\/\/client\.app\.coc\.10086\.cn\/biz-orange\/DN\/explorePage\/getAdverListNew script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/ChinaMobileAds-loon.js, requires-body=true, timeout=10, tag=中国移动-娱乐页净化
+http-response ^https:\/\/ad\.mcloud\.139\.com\/advertapi\/adv-filter\/adv-filter\/AdInfoFilter\/getAdInfos script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/ChinaMobileAds-jq-loon.js, requires-body=true, timeout=10, tag=中国移动-和包广告过滤
+http-response ^https:\/\/fintech\.12580life\.com\/fintech\/wallet\/v1\/floor\/banner script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/ChinaMobileAds-jq-loon.js, requires-body=true, timeout=10, tag=中国移动-和包横幅清空
+http-response ^https:\/\/fintech\.12580life\.com\/fintech\/wallet\/v1\/cornerContentQuery script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/ChinaMobileAds-jq-loon.js, requires-body=true, timeout=10, tag=中国移动-和包角标净化
+
+[Mitm]
+hostname = client.app.coc.10086.cn, apm.app.coc.10086.cn, ad.mcloud.139.com, fintech.12580life.com, ddgksf2013.top, dev.coc.10086.cn
