@@ -1,0 +1,42 @@
+#!name = 腾讯视频去广告（协议净化版）v1.21 Loon版
+#!desc = 基于 ZenmoFeiShi 协议逻辑的 Surge v1.21 模块转 Loon：顶部频道栏不再被强推新剧/活动专题标签；去开屏、前贴/中插/暂停广告、首页焦点与信息流广告、详情页横幅与双列推荐流广告及个人中心广告。默认保留底栏全部入口，可在插件参数中开启底栏精简。
+#!author = ZenmoFeiShi（原逻辑）, Hey-sayiwanna（Surge 适配）, Muse（Loon 转换）
+#!date = 2026-12-07
+#!tag = 腾讯视频,去广告,界面净化
+
+# 修改日志：
+# - 2026-12-07 Muse：由 Surge 模块 TencentVideoAdBlock.sgmodule v1.21 转为 Loon 格式。与现行 tecentvideos v3 并存、互不覆盖，实测前请先停用 v3（二者 MITM 域名相同，同时开会重复跑脚本）。
+# - 脚本 Txvideoad-v121-loon.js：Surge 版 $argument 是字符串，Loon [Argument] 传回的是对象，parseArgs 已改为两种都认；二进制 body 读 bodyBytes||body、回 {body}（Surge 版原已兼容，保留）。
+# - 补回现行 Loon 版的本地补丁 fixSplashConfig（JCE 129513，关热启动开屏/关长期开屏订单合并）——Surge 版没有这条，不补热启动开屏会复发。
+# - [Rule] 除 Surge 版的 5 条 REJECT 域名外，保留现行 Loon 版定案的 QUIC 双保险（每脚本域名 PROTOCOL,QUIC 一条 + PROTOCOL,UDP+DST-PORT,443 一条），防 QUIC 绕过 MITM 与脚本。
+# - 参数与 Surge 版一致：cut_tabs 默认关（保留全部底栏），drop_more 默认开（隐藏个人中心「更多功能」）。注意这与现行 v3 不同：v3 是无条件砍底栏短剧/好物；这版要砍底栏须在插件参数里手动打开「精简底部导航栏」。
+# - 本地模拟已验：参数对象/字符串两种传法、rdelivery 的 tab_gray 开关随 cut_tabs 生效、无效二进制 body 安全放行。待真机实测，未实测前不算定版。
+
+[Argument]
+cut_tabs = switch,false,tag=精简底部导航栏,desc=开：底栏仅保留首页/会员专区/个人中心（白名单 0;2;4 并删短剧/好物入口）；关：保留全部底栏含短剧与消息
+drop_more = switch,true,tag=隐藏个人中心「更多功能」,desc=开：隐藏个人中心底部“更多功能”区域；关：保留
+
+[Rule]
+DOMAIN,iacc.stgw.qq.com,REJECT
+DOMAIN,tacc.video.qq.com,REJECT
+DOMAIN,v6-accvideo.wns.qq.com,REJECT
+DOMAIN,accvideo.wns.qq.com,REJECT
+DOMAIN,disp-qryapi.3g.qq.com,REJECT
+AND,((DOMAIN,i.video.qq.com),(PROTOCOL,QUIC)),REJECT
+AND,((DOMAIN,i.video.qq.com),(PROTOCOL,UDP),(DST-PORT,443)),REJECT
+AND,((DOMAIN,iacc.qq.com),(PROTOCOL,QUIC)),REJECT
+AND,((DOMAIN,iacc.qq.com),(PROTOCOL,UDP),(DST-PORT,443)),REJECT
+AND,((DOMAIN,config.ab.qq.com),(PROTOCOL,QUIC)),REJECT
+AND,((DOMAIN,config.ab.qq.com),(PROTOCOL,UDP),(DST-PORT,443)),REJECT
+AND,((DOMAIN,rdelivery.qq.com),(PROTOCOL,QUIC)),REJECT
+AND,((DOMAIN,rdelivery.qq.com),(PROTOCOL,UDP),(DST-PORT,443)),REJECT
+
+[Script]
+http-request ^https?:\/\/i\.video\.qq\.com\/.* script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Txvideoad-v121-loon.js, requires-body=true, binary-body-mode=true, timeout=30, argument=[{cut_tabs},{drop_more}], tag=腾讯视频v121-请求拦广告函数
+http-response ^https?:\/\/i\.video\.qq\.com\/.* script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Txvideoad-v121-loon.js, requires-body=true, binary-body-mode=true, timeout=30, argument=[{cut_tabs},{drop_more}], tag=腾讯视频v121-响应清广告和底部tab
+http-response ^https?:\/\/iacc\.qq\.com\/.* script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Txvideoad-v121-loon.js, requires-body=true, binary-body-mode=true, timeout=30, argument=[{cut_tabs},{drop_more}], tag=腾讯视频v121-JCE去广告
+http-response ^https?:\/\/config\.ab\.qq\.com\/tab\/GetTabRemoteConfig(?:\?.*)?$ script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Txvideoad-v121-loon.js, requires-body=true, binary-body-mode=true, timeout=30, argument=[{cut_tabs},{drop_more}], tag=腾讯视频v121-底部tab精简配置
+http-response ^https:\/\/rdelivery\.qq\.com\/v1\/sdkconfig\/get(?:\?.*)?$ script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Txvideoad-v121-loon.js, requires-body=true, timeout=30, argument=[{cut_tabs},{drop_more}], tag=腾讯视频v121-关闭tab_gray
+
+[MITM]
+hostname = i.video.qq.com, iacc.qq.com, config.ab.qq.com, rdelivery.qq.com
