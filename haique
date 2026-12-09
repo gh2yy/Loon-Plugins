@@ -1,24 +1,25 @@
-#!name = 海雀去广告
+#!name = 海雀去广告 v2
 #!desc = 移除开屏、横幅、弹窗广告，拦截商城和资讯页面，拦截广告统计 SDK 域名
 #!author = 可莉（kelee.one）
-#!date = 2026-10-27
+#!date = 2026-12-09
 #!tag = 海雀,去广告
 
 # 修改日志：
 # - 2026-10-27 Muse：从自用配置提取成独立插件：保留原 3 条广告 SDK 域名拦截，合并可莉海雀插件的做法，新增 5 条复写与 3 个 MITM 主机名（开屏/横幅/弹窗广告返回空数据，资讯页与有赞商城页拦截）。
+# - 2026-12-09 Muse：v2。用户实测插件开着时开屏仍出现，抓包证实三条广告复写均未命中（开屏/横幅/弹窗接口都返回了真实广告）；抓包里该域名请求的 authority 带 :443 端口，原复写正则在主机名后直接接 /api、无端口容忍，对不上带端口的地址形式。修法换路：5 条复写正则全部改为容忍可选端口，并新增一条 [Rule] URL-REGEX 以 REJECT-DICT 独立拦截三个广告命令（同样容忍可选端口），两层任一命中即返回空数据。
 
 [Rule]
 DOMAIN-SUFFIX,umeng.com,REJECT
 DOMAIN-SUFFIX,anythinktech.com,REJECT
 DOMAIN-SUFFIX,ubixioe.com,REJECT
+URL-REGEX,^https:\/\/app-api-32\.ihaique\.net(?::\d+)?\/api\/app\/v\d+\/appad\/cmd\/(?:AppadGetSplashAds|AppadGetBannerAds|AppGetAttentionInfos)(?:\?|$),REJECT-DICT
 
 [Rewrite]
-request if ${url} ~= /^https:\/\/app-api-32\.ihaique\.net\/api\/app\/v\d\/appad\/cmd\/AppadGetSplashAds\?/i then reject_dict(200)
-request if ${url} ~= /^https:\/\/app-api-32\.ihaique\.net\/api\/app\/v\d\/appad\/cmd\/AppGetAttentionInfos\?/i then reject_dict(200)
-request if ${url} ~= /^https:\/\/app-api-32\.ihaique\.net\/api\/app\/v\d\/appad\/cmd\/AppadGetBannerAds\?/i then reject_dict(200)
-request if ${url} ~= /^https:\/\/g\.ihaique\.net\/alcidae\/info\/index\.html$/i then reject(404)
-request if ${url} ~= /^https:\/\/shop151522958\.youzan\.com\/v\d\/showcase\/homepage\?/i then reject(404)
+request if ${url} ~= /^https:\/\/app-api-32\.ihaique\.net(?::\d+)?\/api\/app\/v\d\/appad\/cmd\/AppadGetSplashAds\?/i then reject_dict(200)
+request if ${url} ~= /^https:\/\/app-api-32\.ihaique\.net(?::\d+)?\/api\/app\/v\d\/appad\/cmd\/AppGetAttentionInfos\?/i then reject_dict(200)
+request if ${url} ~= /^https:\/\/app-api-32\.ihaique\.net(?::\d+)?\/api\/app\/v\d\/appad\/cmd\/AppadGetBannerAds\?/i then reject_dict(200)
+request if ${url} ~= /^https:\/\/g\.ihaique\.net(?::\d+)?\/alcidae\/info\/index\.html$/i then reject(404)
+request if ${url} ~= /^https:\/\/shop151522958\.youzan\.com(?::\d+)?\/v\d\/showcase\/homepage\?/i then reject(404)
 
 [Mitm]
 hostname = app-api-32.ihaique.net, g.ihaique.net, shop151522958.youzan.com
-
