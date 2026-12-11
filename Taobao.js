@@ -30,18 +30,11 @@
             };
           }
         }
-        // [合并版] 只有购物车推荐时回失败，让客户端撤掉 feedflow 容器（含灰色背景）
-        const onlyCart = nonHomeMatch.every((x) => x.toLowerCase().includes("recommend_cart"));
         $done({
           response: {
             status: 200,
             headers: { "Content-Type": "application/json;charset=UTF-8" },
-            body: JSON.stringify(onlyCart ? {
-              api: "mtop.relationrecommend.newfacerecommend.recommend",
-              data: {},
-              ret: ["FAIL::调用失败"],
-              v: "1.0",
-            } : {
+            body: JSON.stringify({
               api: "mtop.relationrecommend.newfacerecommend.recommend",
               data: { containers },
               ret: ["SUCCESS::调用成功"],
