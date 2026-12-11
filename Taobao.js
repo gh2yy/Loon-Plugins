@@ -19,12 +19,16 @@
           const cid = nonHomeMatch[i];
           if (seen.has(cid)) continue;
           seen.add(cid);
-          containers[cid] = {
-            base: {
-              sections: [],
-              pageParams: { isLastPage: "y" },
-            },
-          };
+          // [合并版] 购物车推荐不回空 sections（会渲染「没有推荐的商品」空占位），
+          // 直接不给 container，让模块无数据可挂；其余非首页推荐维持原样
+          if (!cid.toLowerCase().includes("recommend_cart")) {
+            containers[cid] = {
+              base: {
+                sections: [],
+                pageParams: { isLastPage: "y" },
+              },
+            };
+          }
         }
         $done({
           response: {
