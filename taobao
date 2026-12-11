@@ -1,29 +1,24 @@
-#!name = 淘宝开屏去广告 v4
-#!desc = 只去掉冷启动和热启动开屏广告，不动首页、搜索、购物车等任何其他位置。开屏配置脚本中和（全树递归，不依赖写死路径）+ 开屏素材图拦截 + guide/trade 网关 QUIC 回落。
+#!name = 淘宝开屏去广告 v5
+#!desc = 只去掉冷启动和热启动开屏广告，不动搜索、购物车和首页其他内容。开屏配置脚本中和（全树递归）+ 开屏缩小落点的首页广告卡过滤 + 开屏素材图拦截。
 #!author = Muse（开屏字段改法源自可莉/RuCu6 原脚本）
 #!tag = 去广告
 #!loon_version = 3.5.3(1014)
 #!icon = https://raw.githubusercontent.com/sooyaaabo/IconLibrary/main/App/TaoBao.png
 #!date = 2026-12-11
 
-# v4 说明（2026-12-11 重做，取代精简版 v3）
+# v5 说明（2026-12-11，取代 v4）
+# - v4 的 guide/trade QUIC 回落规则已撤：真机日志显示 guide-acs 被拒后 App 疯狂重试 QUIC、
+#   不回落 HTTPS，开屏配置根本拉不到新版、只能用本地缓存展示。撤掉恢复 v3 时的传输形态。
+# - 新增首页流接口脚本钩子：热启开屏全屏展示后会缩小成推荐流右上角广告卡，
+#   删带 x_ad=1 标记的广告 section（判据借杏九版），其余信息流不动。
 # - 范围收窄到只管开屏：删掉 v3 的 poplayer 弹窗钩子、ems.youku/ossgw/hudong 域名拦截。
 # - 开屏脚本改全树递归中和：凡带 hotStart/coldStart 的条目、taobao-splash 节点下的条目
 #   一律置失效，不再依赖 containers/splash_home_base 写死路径。
 # - 网关覆盖扩到 acs / guide-acs / trade-acs 及各自的 gds 变体域名，URL 容忍可选端口。
-# - 新增 guide-acs / trade-acs 的 QUIC 与非 HTTPS 443 回落规则（借杏九版写法），
-#   让开屏配置走可解密的 HTTPS、脚本能命中；acs 主网关本体不挡，避免拖慢搜索。
 # - 不含 amdc 拦截（已知导致搜索变卡）。
 # - 注意：开屏素材是预加载缓存的，刚装上头几次可能仍显示旧缓存，等缓存轮换后看效果。
 
 [Rule]
-AND,((DOMAIN,guide-acs.m.taobao.com),(PROTOCOL,QUIC)),REJECT
-AND,((DOMAIN,guide-acs.m.taobao.com),(DEST-PORT,443),(NOT,((PROTOCOL,HTTPS)))),REJECT
-AND,((DOMAIN,trade-acs.m.taobao.com),(PROTOCOL,QUIC)),REJECT
-AND,((DOMAIN,trade-acs.m.taobao.com),(DEST-PORT,443),(NOT,((PROTOCOL,HTTPS)))),REJECT
-AND,((DOMAIN,guide-acs.m.taobao.com.gds.alibabadns.com),(PROTOCOL,QUIC)),REJECT
-AND,((DOMAIN,trade-acs.m.taobao.com.gds.alibabadns.com),(PROTOCOL,QUIC)),REJECT
-AND,((DOMAIN,acs.m.taobao.com.gds.alibabadns.com),(PROTOCOL,QUIC)),REJECT
 DOMAIN,adashx.m.taobao.com,REJECT
 DOMAIN,h-adashx.ut.taobao.com,REJECT
 
@@ -32,7 +27,9 @@ request if ${url} ~= /^https:\/\/(?:heic|gw)\.alicdn\.com(?::\d+)?\/(?:imgextra|
 request if ${url} ~= /^https:\/\/heic\.alicdn\.com(?::\d+)?\/imgextra\/i\d\/[A-Za-z0-9_!]+-\d+-tps-\d+-\d+\.(?:png|jpg)_\d+x\d*q\d+\.jpg_\.heic$/i then reject_dict(200)
 
 [Script]
-response if ${url} ~= /^https:\/\/(?:acs|guide-acs|trade-acs)\.m\.taobao\.com(?:\.gds\.alibabadns\.com)?(?::\d+)?\/gw\/mtop\.taobao\.(?:cloudvideo\.video\.query|wireless\.home\.splash\.awesome\.get)/i then script("https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Taobao-loon.js?v=4") with tag="[淘宝]开屏去广告v4", requires_body=true
+response if ${url} ~= /^https:\/\/(?:acs|guide-acs|trade-acs)\.m\.taobao\.com(?:\.gds\.alibabadns\.com)?(?::\d+)?\/gw\/mtop\.taobao\.(?:cloudvideo\.video\.query|wireless\.home\.splash\.awesome\.get)/i then script("https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Taobao-loon.js?v=5") with tag="[淘宝]开屏去广告v5", requires_body=true
+
+response if ${url} ~= /^https:\/\/(?:acs|guide-acs|trade-acs)\.m\.taobao\.com(?:\.gds\.alibabadns\.com)?(?::\d+)?\/gw\/mtop\.taobao\.wireless\.home\.(?:newface\.(?:awesome|stream)\.(?:get|newget)|awesome\.(?:get|recommend|homepage\.recommend|update)|refresh)/i then script("https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Taobao-loon.js?v=5") with tag="[淘宝]开屏落点广告卡v5", requires_body=true
 
 [MitM]
 hostname = acs.m.taobao.com, guide-acs.m.taobao.com, trade-acs.m.taobao.com, acs.m.taobao.com.gds.alibabadns.com, guide-acs.m.taobao.com.gds.alibabadns.com, trade-acs.m.taobao.com.gds.alibabadns.com, heic.alicdn.com, gw.alicdn.com
