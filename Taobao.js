@@ -611,6 +611,20 @@
       if (cp.recomm) { delete cp.recomm; changed = true; }
       if (cp.itemRecommendUrl) { delete cp.itemRecommendUrl; changed = true; }
     }
+    // [合并版] 删 feedflow 挂载分隔节点，去掉推荐区残留的灰色背景块
+    if (d.data && typeof d.data === "object") {
+      const removedSep = new Set();
+      for (const k of Object.keys(d.data)) {
+        if (k.toLowerCase().includes("feedflowseparator")) {
+          delete d.data[k];
+          removedSep.add(k);
+          changed = true;
+        }
+      }
+      if (removedSep.size > 0 && d.hierarchy && d.hierarchy.structure) {
+        d.hierarchy.structure = stripStructureKeys(d.hierarchy.structure, removedSep);
+      }
+    }
     const compMap = (d.data && typeof d.data === "object") ? d.data : null;
     if (compMap) {
       const removed = new Set();
