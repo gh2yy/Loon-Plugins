@@ -1,4 +1,4 @@
-#!name = 淘宝开屏去广告 v7
+#!name = 淘宝开屏去广告 v8
 #!desc = 只去掉冷启动和热启动开屏广告，不动搜索、购物车和首页其他内容。开屏配置脚本中和 + 首页流开屏广告卡源头删除（jq 复写）+ 开屏素材图拦截。与杏九插件同开不冲突。
 #!author = Muse（开屏字段改法源自可莉/RuCu6 原脚本）
 #!tag = 去广告
@@ -6,6 +6,11 @@
 #!icon = https://raw.githubusercontent.com/sooyaaabo/IconLibrary/main/App/TaoBao.png
 #!date = 2026-12-11
 
+# v8 说明（2026-12-11，取代 v7）
+# - 新增购物车推荐空占位处理：杏九把推荐流拦成空 sections、购物车 recomm.num 置 0，
+#   App 仍挂载推荐模块并显示「没有推荐的商品」空占位。v8 用 jq 复写把购物车响应
+#   global.controlParas 里的 recomm 与 itemRecommendUrl 整段删掉（不是置 0），
+#   让模块无配置可挂。无购物车抓包，此条为推断、待真机验证；不行需抓购物车页日志。
 # v7 说明（2026-12-11，取代 v6；v6 真机确认开屏已消失）
 # - 新增首页流 jq 复写：删 splashFeedsSection（开屏缩小落点的广告卡 section，
 #   ext.businessCode=taobaoSplashAdv）与 topViewSplashSection，并把内嵌
@@ -36,13 +41,14 @@ DOMAIN,adashx.m.taobao.com,REJECT
 DOMAIN,h-adashx.ut.taobao.com,REJECT
 
 [Rewrite]
+response if ${url} ~= /^https:\/\/(?:acs|guide-acs|trade-acs)\.m\.taobao\.com(?:\.gds\.alibabadns\.com)?(?::\d+)?\/gw\/mtop\.trade\.(?:query|update)\.bag/i then response.json.jq(`del(.data.global.controlParas.recomm, .data.global.controlParas.itemRecommendUrl)`)
 response if ${url} ~= /^https:\/\/(?:acs|guide-acs|trade-acs)\.m\.taobao\.com(?:\.gds\.alibabadns\.com)?(?::\d+)?\/gw\/mtop\.taobao\.wireless\.home\.(?:newface\.(?:awesome|stream)\.(?:get|newget)|awesome\.(?:get|recommend|homepage\.recommend|update)|refresh)/i then response.json.jq(`walk(if type == "object" then (if has("topViewSplashSection") then del(.topViewSplashSection) else . end) | (if (.sections | type) == "array" then .sections |= map(select(.sectionBizCode != "splashFeedsSection")) else . end) | (if has("hotStart") then .hotStart = "false" | .coldStart = "false" | .times = "0" | .imgUrl = "" else . end) else . end)`)
 request if ${url} ~= /^https:\/\/ossgw\.alicdn\.com(?::\d+)?\/creatives-assets\//i then reject_dict(200)
 request if ${url} ~= /^https:\/\/(?:heic|gw)\.alicdn\.com(?::\d+)?\/(?:imgextra|tfscom)\/.*-tps-(?:720-1280|750-1334|750-1624|828-1792|1080-1920|1080-2340|1125-1602|1125-2436|1170-2532|1179-2556|1206-2622|1242-2208|1242-2688|1290-2796|1320-2868)(?:[._?]|$)/i then reject_dict(200)
 request if ${url} ~= /^https:\/\/heic\.alicdn\.com(?::\d+)?\/imgextra\/i\d\/[A-Za-z0-9_!]+-\d+-tps-\d+-\d+\.(?:png|jpg)_\d+x\d*q\d+\.jpg_\.heic$/i then reject_dict(200)
 
 [Script]
-response if ${url} ~= /^https:\/\/(?:acs|guide-acs|trade-acs)\.m\.taobao\.com(?:\.gds\.alibabadns\.com)?(?::\d+)?\/gw\/mtop\.taobao\.(?:cloudvideo\.video\.query|wireless\.home\.splash\.awesome\.get)/i then script("https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Taobao-loon.js?v=7") with tag="[淘宝]开屏去广告v7", requires_body=true
+response if ${url} ~= /^https:\/\/(?:acs|guide-acs|trade-acs)\.m\.taobao\.com(?:\.gds\.alibabadns\.com)?(?::\d+)?\/gw\/mtop\.taobao\.(?:cloudvideo\.video\.query|wireless\.home\.splash\.awesome\.get)/i then script("https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Taobao-loon.js?v=8") with tag="[淘宝]开屏去广告v8", requires_body=true
 
 
 [MitM]

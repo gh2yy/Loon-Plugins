@@ -1,5 +1,5 @@
 /*
- * Taobao-Splash-v7.js（淘宝开屏去广告 v7 自托管脚本）
+ * Taobao-Splash-v8.js（淘宝开屏去广告 v8 自托管脚本）
  * 只处理冷启动/热启动开屏：splash.awesome.get 开屏配置 + cloudvideo 开屏视频。
  * 中和方式沿用可莉/RuCu6 原脚本验证过的字段改法（hotStart/coldStart 置 false、
  * 生效时间推到 2090 年、素材地址清空），v4 改为全树递归遍历：
@@ -74,7 +74,7 @@ try {
     const obj = JSON.parse(body);
     walk(obj, false);
     body = JSON.stringify(obj);
-    console.log(`[淘宝开屏v7] splash 配置已处理，中和 ${neutralized} 条`);
+    console.log(`[淘宝开屏v8] splash 配置已处理，中和 ${neutralized} 条`);
   } else if (/mtop\.taobao\.cloudvideo\.video\.query/.test(url)) {
     const obj = JSON.parse(body);
     if (obj?.data) {
@@ -84,7 +84,7 @@ try {
       if ("respTimeInMs" in obj.data) obj.data.respTimeInMs = FUTURE_MS;
     }
     body = JSON.stringify(obj);
-    console.log("[淘宝开屏v7] cloudvideo 开屏视频已清空");
+    console.log("[淘宝开屏v8] cloudvideo 开屏视频已清空");
 
   } else if (/mtop\.taobao\.wireless\.home\.(?:newface\.(?:awesome|stream)\.(?:get|newget)|awesome\.(?:get|recommend|homepage\.recommend|update)|refresh)/.test(url)) {
     const obj = JSON.parse(body);
@@ -119,10 +119,10 @@ try {
     };
     cleanSections(obj);
     body = JSON.stringify(obj);
-    console.log(`[淘宝开屏v7] 首页流已处理，删广告卡 ${removed} 个`);
+    console.log(`[淘宝开屏v8] 首页流已处理，删广告卡 ${removed} 个`);
   }
 } catch (err) {
-  console.log("[淘宝开屏v7] 处理异常，原样放行: " + err);
+  console.log("[淘宝开屏v8] 处理异常，原样放行: " + err);
 }
 
 $done({ body });
