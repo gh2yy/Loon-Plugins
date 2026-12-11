@@ -30,11 +30,18 @@
             };
           }
         }
+        // [合并版] 只有购物车推荐时回失败，让客户端撤掉 feedflow 容器（含灰色背景）
+        const onlyCart = nonHomeMatch.every((x) => x.toLowerCase().includes("recommend_cart"));
         $done({
           response: {
             status: 200,
             headers: { "Content-Type": "application/json;charset=UTF-8" },
-            body: JSON.stringify({
+            body: JSON.stringify(onlyCart ? {
+              api: "mtop.relationrecommend.newfacerecommend.recommend",
+              data: {},
+              ret: ["FAIL::调用失败"],
+              v: "1.0",
+            } : {
               api: "mtop.relationrecommend.newfacerecommend.recommend",
               data: { containers },
               ret: ["SUCCESS::调用成功"],
@@ -609,6 +616,7 @@
       const cp = d.global.controlParas;
       // [合并版] 整段删推荐配置，避免「没有推荐的商品」空占位
       if (cp.recomm) { delete cp.recomm; changed = true; }
+      if (cp.feedFlowConfig) { delete cp.feedFlowConfig; changed = true; } // [合并版] feedflow 配置一并删
       if (cp.itemRecommendUrl) { delete cp.itemRecommendUrl; changed = true; }
     }
     // [合并版] 删 feedflow 挂载分隔节点，去掉推荐区残留的灰色背景块
