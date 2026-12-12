@@ -1,6 +1,6 @@
-// 京东精简 v7: 首页/顶栏/我的页各项均可由插件开关控制（默认全开）
+// 京东精简 v8: 首页/顶栏/我的页各项均可由插件开关控制（默认全开）
 (function () {
-  var ARG_KEYS = ["home_hide_floors", "top_hide_miaosong", "top_hide_xinpin", "top_hide_banner", "mine_hide_wallet", "mine_hide_recommend"];
+  var ARG_KEYS = ["home_hide_floors", "top_hide_miaosong", "top_hide_xinpin", "top_hide_banner", "mine_hide_wallet", "mine_hide_recommend", "home_hide_second_floor"];
   var cfg = {};
   ARG_KEYS.forEach(function (k) { cfg[k] = true; });
   function toBool(v, dflt) {
@@ -48,6 +48,11 @@
     }
     // 顶部最右边小 banner
     if (cfg.top_hide_banner && obj.promotionTabs) { delete obj.promotionTabs; changed = true; }
+    // 首页下拉二楼：webViewFloorList 是二楼页，calender 是下拉引导
+    if (cfg.home_hide_second_floor) {
+      if (Array.isArray(obj.webViewFloorList) && obj.webViewFloorList.length) { obj.webViewFloorList = []; changed = true; }
+      if (obj.calender) { delete obj.calender; changed = true; }
+    }
   } else if (/functionId=personinfoBusiness(?:&|$)/.test(url)) {
     if (Array.isArray(obj.floors) && (cfg.mine_hide_wallet || cfg.mine_hide_recommend)) {
       var before = obj.floors.length;
