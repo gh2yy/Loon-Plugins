@@ -1,4 +1,4 @@
-// 京东精简 v2: 删底栏「逛」(find) + 首页只留搜索框与商品流
+// 京东精简 v3: 删底栏「逛」(find) + 首页只留搜索框与商品流
 (function () {
   var url = ($request && $request.url) || "";
   var body = $response && $response.body;
@@ -34,6 +34,14 @@
         obj.floorList = keptFloors;
         changed = true;
       }
+    }
+  } else if (/functionId=personinfoBusiness(?:&|$)/.test(url)) {
+    // 我的页：删最下面「钱包/京东服务/互动游戏」模块 (simpleCardFloor)
+    if (Array.isArray(obj.floors)) {
+      obj.floors = obj.floors.filter(function (f) {
+        return !(f && f.data && f.data.tnConfig && f.data.tnConfig.mId === "simpleCardFloor");
+      });
+      changed = true;
     }
   }
   return $done(changed ? { body: JSON.stringify(obj) } : {});
