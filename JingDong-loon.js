@@ -1,5 +1,21 @@
-// 京东精简 v6: 首页只留搜索框与商品流 + 我的页删钱包模块与推荐流（底栏 tab 删除已放弃，客户端回退）
+// 京东精简 v7: 首页/顶栏/我的页各项均可由插件开关控制（默认全开）
 (function () {
+  var ARG_KEYS = ["home_hide_floors", "top_hide_miaosong", "top_hide_xinpin", "top_hide_banner", "mine_hide_wallet", "mine_hide_recommend"];
+  var cfg = {};
+  ARG_KEYS.forEach(function (k) { cfg[k] = true; });
+  function toBool(v, dflt) {
+    if (typeof v === "boolean") return v;
+    if (typeof v === "number") return v !== 0;
+    if (typeof v === "string") return !/^(false|0|no|off)$/i.test(v.trim());
+    return dflt;
+  }
+  if (typeof $argument !== "undefined" && $argument !== null) {
+    if (Array.isArray($argument)) {
+      for (var i = 0; i < ARG_KEYS.length && i < $argument.length; i++) cfg[ARG_KEYS[i]] = toBool($argument[i], true);
+    } else if (typeof $argument === "object") {
+      ARG_KEYS.forEach(function (k) { if (k in $argument) cfg[k] = toBool($argument[k], true); });
+    }
+  }
   var url = ($request && $request.url) || "";
   var body = $response && $response.body;
   if (!body) return $done({});
@@ -7,7 +23,7 @@
   try { obj = JSON.parse(body); } catch (e) { return $done({}); }
   var changed = false;
   if (/functionId=welcomeHome(?:&|$)/.test(url)) {
-    if (Array.isArray(obj.floorList)) {
+    if (cfg.home_hide_floors && Array.isArray(obj.floorList)) {
       var keep = { searchC: 1, recommend: 1 };
       var keptFloors = obj.floorList.filter(function (f) { return f && keep[f.type]; });
       if (keptFloors.length && keptFloors.length !== obj.floorList.length) {
@@ -15,10 +31,15 @@
         changed = true;
       }
     }
-    // 顶栏只留特价(tabType 2)与首页(tabType 0)，删秒送/外卖(1)与新品(3)
+    // 顶栏：秒送/外卖 tabType 1，新品 tabType 3（特价 2、首页 0 保留）
     var tabs = obj.multipleTabs && obj.multipleTabs.content && obj.multipleTabs.content.data;
-    if (Array.isArray(tabs)) {
-      var keptTabs = tabs.filter(function (t) { return t && (t.tabType === 0 || t.tabType === 2); });
+    if (Array.isArray(tabs) && (cfg.top_hide_miaosong || cfg.top_hide_xinpin)) {
+      var keptTabs = tabs.filter(function (t) {
+        if (!t) return false;
+        if (cfg.top_hide_miaosong && t.tabType === 1) return false;
+        if (cfg.top_hide_xinpin && t.tabType === 3) return false;
+        return true;
+      });
       if (keptTabs.length && keptTabs.length !== tabs.length) {
         keptTabs.forEach(function (t, i) { t.order = i; });
         obj.multipleTabs.content.data = keptTabs;
@@ -26,16 +47,17 @@
       }
     }
     // 顶部最右边小 banner
-    if (obj.promotionTabs) { delete obj.promotionTabs; changed = true; }
+    if (cfg.top_hide_banner && obj.promotionTabs) { delete obj.promotionTabs; changed = true; }
   } else if (/functionId=personinfoBusiness(?:&|$)/.test(url)) {
-    // 我的页：删最下面「钱包/京东服务/互动游戏」模块 (simpleCardFloor) 与推荐流 (recommendfloor)
-    if (Array.isArray(obj.floors)) {
+    if (Array.isArray(obj.floors) && (cfg.mine_hide_wallet || cfg.mine_hide_recommend)) {
+      var before = obj.floors.length;
       obj.floors = obj.floors.filter(function (f) {
         if (!f) return false;
-        if (f.mId === "recommendfloor") return false;
-        return !(f.data && f.data.tnConfig && f.data.tnConfig.mId === "simpleCardFloor");
+        if (cfg.mine_hide_recommend && f.mId === "recommendfloor") return false;
+        if (cfg.mine_hide_wallet && f.data && f.data.tnConfig && f.data.tnConfig.mId === "simpleCardFloor") return false;
+        return true;
       });
-      changed = true;
+      if (obj.floors.length !== before) changed = true;
     }
   }
   return $done(changed ? { body: JSON.stringify(obj) } : {});

@@ -1,10 +1,19 @@
-#!name=京东精简 v6
-#!desc=首页楼层只留搜索框与商品流，删分类行/金刚区/活动卡；我的页删钱包/京东服务/互动游戏模块与推荐流。顶栏只留特价/首页，删秒送/外卖、新品与右上角小 banner。注意：与现有京东去广告插件同钩 welcomeHome，不能同开，须关掉旧的那份。
-#!author=gh2yy
-#!system=iOS,iPadOS
+#!name = 京东精简 v7
+#!desc = 首页只留搜索框与商品流，顶栏可隐藏秒送/外卖、新品与右上角小 banner，我的页可隐藏钱包模块与推荐流。各项均可在下方设置里开关。注意：与 RuCu6 京东插件同钩 welcomeHome/personinfoBusiness，不能同开，须关掉那份。
+#!author = gh2yy
+#!icon = https://rucu6.pages.dev/Icons/app/jingdong.png
+#!system = iOS,iPadOS
+
+[Argument]
+home_hide_floors = switch,true,tag=首页精简,desc=开启后首页只留搜索框与商品流，移除分类行 / 金刚区 / 活动卡
+top_hide_miaosong = switch,true,tag=隐藏顶栏「秒送/外卖」,desc=开启后移除首页顶栏「秒送/外卖」频道
+top_hide_xinpin = switch,true,tag=隐藏顶栏「新品」,desc=开启后移除首页顶栏「新品」频道
+top_hide_banner = switch,true,tag=隐藏顶栏右上角小 banner,desc=开启后移除首页顶栏最右边品牌活动小 banner
+mine_hide_wallet = switch,true,tag=我的页隐藏「钱包」模块,desc=开启后移除我的页最下面「钱包 / 京东服务 / 互动游戏」模块
+mine_hide_recommend = switch,true,tag=我的页隐藏推荐流,desc=开启后移除我的页底部商品推荐流
 
 [Script]
-http-response ^https?:\/\/api\.m\.jd\.com\/client\.action\?(?:[^#]*&)?functionId=(?:personinfoBusiness|welcomeHome)(?:&|$) script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/JingDong-loon.js?v=6, requires-body=true, timeout=10, tag=京东精简v6
+http-response ^https?:\/\/api\.m\.jd\.com\/client\.action\?(?:[^#]*&)?functionId=(?:personinfoBusiness|welcomeHome)(?:&|$) script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/JingDong-loon.js?v=7, requires-body=true, timeout=10, argument=[{home_hide_floors},{top_hide_miaosong},{top_hide_xinpin},{top_hide_banner},{mine_hide_wallet},{mine_hide_recommend}], tag=京东精简v7
 
 [Mitm]
 hostname = api.m.jd.com
