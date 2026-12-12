@@ -1,6 +1,6 @@
-// 京东精简 v8: 首页/顶栏/我的页各项均可由插件开关控制（默认全开）
+// 京东精简 v9: 首页/顶栏/我的页各项均可由插件开关控制（默认全开）
 (function () {
-  var ARG_KEYS = ["home_hide_floors", "top_hide_miaosong", "top_hide_xinpin", "top_hide_banner", "mine_hide_wallet", "mine_hide_recommend", "home_hide_second_floor"];
+  var ARG_KEYS = ["home_hide_floors", "top_hide_miaosong", "top_hide_xinpin", "top_hide_banner", "mine_hide_wallet", "mine_hide_recommend", "home_hide_second_floor", "top_hide_tejia"];
   var cfg = {};
   ARG_KEYS.forEach(function (k) { cfg[k] = true; });
   function toBool(v, dflt) {
@@ -31,13 +31,14 @@
         changed = true;
       }
     }
-    // 顶栏：秒送/外卖 tabType 1，新品 tabType 3（特价 2、首页 0 保留）
+    // 顶栏：特价 tabType 2，秒送/外卖 tabType 1，新品 tabType 3（首页 0 保留）
     var tabs = obj.multipleTabs && obj.multipleTabs.content && obj.multipleTabs.content.data;
-    if (Array.isArray(tabs) && (cfg.top_hide_miaosong || cfg.top_hide_xinpin)) {
+    if (Array.isArray(tabs) && (cfg.top_hide_miaosong || cfg.top_hide_xinpin || cfg.top_hide_tejia)) {
       var keptTabs = tabs.filter(function (t) {
         if (!t) return false;
         if (cfg.top_hide_miaosong && t.tabType === 1) return false;
         if (cfg.top_hide_xinpin && t.tabType === 3) return false;
+        if (cfg.top_hide_tejia && t.tabType === 2) return false;
         return true;
       });
       if (keptTabs.length && keptTabs.length !== tabs.length) {
