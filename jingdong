@@ -1,4 +1,4 @@
-#!name = 京东精简 v9
+#!name = 京东精简 v10
 #!desc = 首页只留搜索框与商品流，顶栏可隐藏秒送/外卖、新品与右上角小 banner，我的页可隐藏钱包模块与推荐流。各项均可在下方设置里开关。注意：与 RuCu6 京东插件同钩 welcomeHome/personinfoBusiness，不能同开，须关掉那份。
 #!author = gh2yy
 #!icon = https://rucu6.pages.dev/Icons/app/jingdong.png
@@ -13,9 +13,10 @@ mine_hide_wallet = switch,true,tag=我的页隐藏「钱包」模块,desc=开启
 mine_hide_recommend = switch,true,tag=我的页隐藏推荐流,desc=开启后移除我的页底部商品推荐流
 home_hide_second_floor = switch,true,tag=首页隐藏下拉二楼,desc=开启后移除首页下拉二楼活动页与下拉引导
 top_hide_tejia = switch,true,tag=隐藏顶栏「特价」,desc=开启后移除首页顶栏「特价」频道
+search_only_history = switch,true,tag=搜索页只保留搜索历史,desc=开启后移除搜索发现与京东热榜，只保留本地搜索历史
 
 [Script]
-http-response ^https?:\/\/api\.m\.jd\.com\/client\.action\?(?:[^#]*&)?functionId=(?:personinfoBusiness|welcomeHome)(?:&|$) script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/JingDong-loon.js?v=9, requires-body=true, timeout=10, argument=[{home_hide_floors},{top_hide_miaosong},{top_hide_xinpin},{top_hide_banner},{mine_hide_wallet},{mine_hide_recommend},{home_hide_second_floor},{top_hide_tejia}], tag=京东精简v9
+http-response ^https?:\/\/(?:api\.m\.jd\.com|color\.jddj\.com)\/client\.action\?(?:[^#]*&)?functionId=(?:basicConfig|hotSearchTerms|personinfoBusiness|search_recommendRanking|welcomeHome)(?:&|$) script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/JingDong-loon.js?v=10, requires-body=true, timeout=10, argument=[{home_hide_floors},{top_hide_miaosong},{top_hide_xinpin},{top_hide_banner},{mine_hide_wallet},{mine_hide_recommend},{home_hide_second_floor},{top_hide_tejia},{search_only_history}], tag=京东精简v10
 
 [Mitm]
-hostname = api.m.jd.com
+hostname = api.m.jd.com, color.jddj.com
