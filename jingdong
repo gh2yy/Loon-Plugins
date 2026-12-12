@@ -1,10 +1,10 @@
-#!name=京东精简 v4
-#!desc=删底栏「逛」tab（readCustomSurfaceList 去掉 find）；首页楼层只留搜索框与商品流，删分类行/金刚区/活动卡；我的页删钱包/京东服务/互动游戏模块与推荐流。顶栏特价/首页/秒送/新品不动。注意：与现有京东去广告插件同钩 welcomeHome，不能同开，须关掉旧的那份。
+#!name=京东精简 v5
+#!desc=首页楼层只留搜索框与商品流，删分类行/金刚区/活动卡；我的页删钱包/京东服务/互动游戏模块与推荐流。顶栏特价/首页/秒送/新品不动。注意：与现有京东去广告插件同钩 welcomeHome，不能同开，须关掉旧的那份。
 #!author=gh2yy
 #!system=iOS,iPadOS
 
 [Script]
-http-response ^https?:\/\/api\.m\.jd\.com\/client\.action\?(?:[^#]*&)?functionId=(?:personinfoBusiness|readCustomSurfaceList|welcomeHome)(?:&|$) script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/JingDong-loon.js?v=4, requires-body=true, timeout=10, tag=京东精简v4
+http-response ^https?:\/\/api\.m\.jd\.com\/client\.action\?(?:[^#]*&)?functionId=(?:personinfoBusiness|welcomeHome)(?:&|$) script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/JingDong-loon.js?v=5, requires-body=true, timeout=10, tag=京东精简v5
 
 [Mitm]
 hostname = api.m.jd.com
