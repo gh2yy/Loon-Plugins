@@ -1,4 +1,4 @@
-// 京东精简 v10: 首页/顶栏/我的页各项均可由插件开关控制（默认全开）
+// 京东精简 v11: 首页/顶栏/我的页各项均可由插件开关控制（默认全开）
 (function () {
   var ARG_KEYS = ["home_hide_floors", "top_hide_miaosong", "top_hide_xinpin", "top_hide_banner", "mine_hide_wallet", "mine_hide_recommend", "home_hide_second_floor", "top_hide_tejia", "search_only_history"];
   var cfg = {};
@@ -70,10 +70,9 @@
     if (Array.isArray(obj.data) && obj.data.length) { obj.data = []; changed = true; }
   } else if (cfg.search_only_history && /functionId=search_recommendRanking(?:&|$)/.test(url)) {
     if (Array.isArray(obj.result) && obj.result.length) { obj.result = []; changed = true; }
-  } else if (cfg.search_only_history && /functionId=basicConfig(?:&|$)/.test(url)) {
-    // 搜索发现整块开关（搜索历史是本地数据，不受影响）
-    var sf = obj.data && obj.data.JDSearch && obj.data.JDSearch.switchSearchFindFullBlockTn15105;
-    if (sf && sf.switchSearchFindFullBlockTn15105 !== "0") { sf.switchSearchFindFullBlockTn15105 = "0"; changed = true; }
+  } else if (cfg.search_only_history && /functionId=hotWords(?:&|$)/.test(url)) {
+    // 搜索发现词表（搜索历史是本地数据，不在此响应里）
+    if (Array.isArray(obj.hotwords) && obj.hotwords.length) { obj.hotwords = []; changed = true; }
   }
   return $done(changed ? { body: JSON.stringify(obj) } : {});
 })();
