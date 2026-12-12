@@ -299,11 +299,11 @@
     }
 
     const isGuessItem = bc.startsWith("home_") && bc.includes("guess");
-    const s = collectText(sec, isGuessItem ? 600 : 1200);
+    const s = collectText(sec, isGuessItem ? 3000 : 1200); // [合并版] guess 判据需读到 ext 里的 bizName
     if (s.includes("热销榜") && s.includes("好评榜")) return true;
     if (s.includes("你可能喜欢：") || s.includes("你可能喜欢:")) return true;
     if (isGuessItem) {
-      if (s.includes("\"x_ad\":\"1\"") || (s.includes("TMALL") && !s.includes("¥") && !s.includes("￥") && !s.includes("已售"))) return true;
+      if (s.includes("quanzhantui_ad") || s.includes("bdlog.tanx.com") || s.includes("\"x_ad\":\"1\"") || (s.includes("TMALL") && !s.includes("¥") && !s.includes("￥") && !s.includes("已售"))) return true;
       return false;
     }
 
