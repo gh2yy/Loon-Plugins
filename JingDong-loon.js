@@ -1,6 +1,6 @@
-// 京东精简 v11: 首页/顶栏/我的页各项均可由插件开关控制（默认全开）
+// 京东精简 v12: 首页/顶栏/我的页各项均可由插件开关控制（默认全开）
 (function () {
-  var ARG_KEYS = ["home_hide_floors", "top_hide_miaosong", "top_hide_xinpin", "top_hide_banner", "mine_hide_wallet", "mine_hide_recommend", "home_hide_second_floor", "top_hide_tejia", "search_only_history"];
+  var ARG_KEYS = ["home_hide_floors", "top_hide_miaosong", "top_hide_xinpin", "top_hide_banner", "mine_hide_wallet", "mine_hide_recommend", "home_hide_second_floor", "top_hide_tejia", "search_only_history", "mine_hide_equity_card"];
   var cfg = {};
   ARG_KEYS.forEach(function (k) { cfg[k] = true; });
   function toBool(v, dflt) {
@@ -64,6 +64,15 @@
         return true;
       });
       if (obj.floors.length !== before) changed = true;
+    }
+    // 资产行下方横幅卡（优惠券去使用/红包去领取一类），资产行本身保留
+    if (cfg.mine_hide_equity_card && Array.isArray(obj.floors)) {
+      obj.floors.forEach(function (f) {
+        if (f && f.data && f.data.tnConfig && f.data.tnConfig.mId === "equityFloor" && f.data.tnData) {
+          if (Array.isArray(f.data.tnData.cardList) && f.data.tnData.cardList.length) { f.data.tnData.cardList = []; changed = true; }
+          if (Array.isArray(f.data.tnData.cardListStatic) && f.data.tnData.cardListStatic.length) { f.data.tnData.cardListStatic = []; changed = true; }
+        }
+      });
     }
   } else if (cfg.search_only_history && /functionId=hotSearchTerms(?:&|$)/.test(url)) {
     // 搜索页京东热榜/今日热搜榜单
