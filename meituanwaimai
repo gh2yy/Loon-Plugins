@@ -1,5 +1,5 @@
-#!name = 美团外卖精简 v1
-#!desc = 去首页拼好饭/神抢手双卡与运营横幅、底栏神券 tab、我的页神券条/收藏/钱包/食安横幅/更多推荐。只改 wmapi 直连接口响应，不拦 Shark/MQUIC/HTTPDNS 通道（拦通道会打断食品详情页并触发风控）。下拉二楼与我的页「你可能还喜欢」v1 未含（capture531 里相关接口走 Shark 不可见，未定位不猜规则）。注意：capture531 证实只拦 Shark/HTTPDNS 域名逼不出 wmapi 直连，本插件脚本需在 wmapi 直连状态才命中，通道拦截合并方案待定。
+#!name = 美团外卖精简 v2
+#!desc = 基于杏九美团插件的通道规则（Shark/MQUIC/QUIC/HTTPDNS 拦截，含 IP 段）逼 wmapi 回落直连，再删首页拼好饭/神抢手双卡与运营横幅、底栏神券 tab、我的页神券条/收藏/钱包/食安横幅/更多推荐。下拉二楼与「你可能还喜欢」v2 未含（capture531 中相关接口走 Shark 不可见，未定位）。若出现首页/详情无网络立刻关掉本插件回报。
 #!author = Muse
 #!date = 2026-12-13
 #!tag = 美团外卖,精简,去广告
@@ -11,7 +11,87 @@
 #   神券 tab=bottom/tabs dynamic_tab_list id=9；我的页=functions/list 的 wm_card/func_tips/my_favorite/
 #   category_list code=5(钱包)/code=4(更多推荐)/food_safety_banner。二楼为 Mach bundle
 #   (mach_pro_waimai_white_collar_second_floor) + WMSecondFloorAPILoader，数据接口抓包未覆盖，待补。
-#   绝不加通道拦截/IP 规则：今晚实测通道全拦打断食品详情页（H-152）并触发服务端风控 403。
+# - 2026-12-13 Muse：v2。用户实测杏九版美团插件开着食品详情可打开，v2 并入其通道规则
+#   （Shark/MQUIC/QUIC/HTTPDNS+IP 段）逼 wmapi 直连；风控史未定案，无网络立刻关插件回报。
+
+[Rule]
+# 阻断美团 Shark 私有长连接与 mquic 通道
+DOMAIN,shark-mt.meituan.com,REJECT
+DOMAIN,shark-default.meituan.com,REJECT
+DOMAIN,shark-dp.meituan.com,REJECT
+DOMAIN,shark-ps.meituan.com,REJECT
+DOMAIN,shark-wm.sankuai.com,REJECT
+DOMAIN,shark.dianping.com,REJECT
+AND,((DOMAIN-SUFFIX,meituan.com),(DOMAIN-KEYWORD,mquic-)),REJECT
+
+# 阻断 QUIC 及「我的」页核心接口 443 私有非 HTTPS 通道
+AND,((DOMAIN-SUFFIX,meituan.com),(PROTOCOL,QUIC)),REJECT
+AND,((DOMAIN-SUFFIX,sankuai.com),(PROTOCOL,QUIC)),REJECT
+AND,((DOMAIN-SUFFIX,dianping.com),(PROTOCOL,QUIC)),REJECT
+AND,((DOMAIN,mt-personalcenter.meituan.com),(DEST-PORT,443),(NOT,((PROTOCOL,HTTPS)))),REJECT
+AND,((DOMAIN,feedguess.meituan.com),(DEST-PORT,443),(NOT,((PROTOCOL,HTTPS)))),REJECT
+
+# 阻断 HTTPDNS
+DOMAIN,httpdnsmultiapi.meituan.com,REJECT
+DOMAIN,httpdnsmultiapivip.meituan.com,REJECT
+DOMAIN,httpdns.meituan.com,REJECT
+DOMAIN,httpdnsvip.meituan.com,REJECT
+DOMAIN,dnspod.meituan.httpdns.qcloud.com,REJECT
+DOMAIN,dnspod.meituan.httpdns.start.qcloud.com,REJECT
+
+# 阻断美团长连接与 HTTPDNS 直连 IP（不带 no-resolve，严格还原原版 QX）
+IP-CIDR,202.90.108.13/32,REJECT
+IP-CIDR,202.90.110.46/32,REJECT
+IP-CIDR,202.90.108.69/32,REJECT
+IP-CIDR,202.90.110.45/32,REJECT
+IP-CIDR,202.90.108.68/32,REJECT
+IP-CIDR,202.90.110.48/32,REJECT
+IP-CIDR,202.90.108.67/32,REJECT
+IP-CIDR,202.90.110.36/32,REJECT
+IP-CIDR,202.90.108.54/32,REJECT
+IP-CIDR,202.90.108.55/32,REJECT
+IP-CIDR,203.76.217.51/32,REJECT
+IP-CIDR,203.76.217.53/32,REJECT
+IP-CIDR,203.76.217.241/32,REJECT
+IP-CIDR,203.76.217.243/32,REJECT
+IP-CIDR,103.202.146.30/32,REJECT
+IP-CIDR,103.202.146.49/32,REJECT
+IP-CIDR,101.50.8.64/32,REJECT
+IP-CIDR,103.63.160.64/32,REJECT
+IP-CIDR,103.63.160.69/32,REJECT
+IP-CIDR,103.37.155.77/32,REJECT
+IP-CIDR,103.37.155.60/32,REJECT
+IP-CIDR,111.230.0.200/32,REJECT
+IP-CIDR,139.9.47.231/32,REJECT
+IP-CIDR,121.37.4.167/32,REJECT
+IP-CIDR,119.29.126.219/32,REJECT
+IP-CIDR,106.55.217.56/32,REJECT
+IP-CIDR,103.37.152.224/32,REJECT
+IP-CIDR,119.29.48.215/32,REJECT
+IP-CIDR,42.193.128.160/32,REJECT
+IP-CIDR6,2405:1480:3000:303b::303b/128,REJECT
+IP-CIDR6,2405:1480:1000:3::1e/128,REJECT
+IP-CIDR6,2405:1480:1000:4::15/128,REJECT
+IP-CIDR6,2402:4e00:40:40::2:373/128,REJECT
+
+[Rewrite]
+# HTTPDNS 兜底拦截
+^https?:\/\/(httpdns|httpdnsvip|httpdnsmultiapi|httpdnsmultiapivip)\.meituan\.com\/ reject
+^http:\/\/103\.37\.155\.60\/fetch reject
+
+# 强制刷新底栏 AI 配置（破 304 缓存）
+^https?:\/\/apimobile\.meituan\.com\/aggroup\/indexTab header-del If-None-Match
+^https?:\/\/apimobile\.meituan\.com\/aggroup\/indexTab header-del If-Modified-Since
+^https?:\/\/assistify\.meituan\.com\/assistant\/getAppClientHornConfig header-del If-None-Match
+^https?:\/\/assistify\.meituan\.com\/assistant\/getAppClientHornConfig header-del If-Modified-Since
+
+# 强制刷新「我的」页接口并降级为 gzip
+^https?:\/\/mt-personalcenter\.meituan\.com(?::443)?\/usercenter\/display header-del If-None-Match
+^https?:\/\/mt-personalcenter\.meituan\.com(?::443)?\/usercenter\/display header-del If-Modified-Since
+^https?:\/\/mt-personalcenter\.meituan\.com(?::443)?\/usercenter\/display header-replace Accept-Encoding gzip
+^https?:\/\/feedguess\.meituan\.com\/lycoris\/scene\/(gwc_feed1_2265|personalcenter_2154)(\?|$) header-del If-None-Match
+^https?:\/\/feedguess\.meituan\.com\/lycoris\/scene\/(gwc_feed1_2265|personalcenter_2154)(\?|$) header-del If-Modified-Since
+^https?:\/\/feedguess\.meituan\.com\/lycoris\/scene\/(gwc_feed1_2265|personalcenter_2154)(\?|$) header-replace Accept-Encoding gzip
 
 [Argument]
 hide_home_cards = switch,true,tag=首页去运营卡,desc=开启后移除金刚区下方拼好饭精选/神抢手双卡与商家流运营横幅，附近商家保留
@@ -20,7 +100,7 @@ hide_my_redbox = switch,true,tag=我的页去神券/收藏/钱包,desc=开启后
 hide_my_recommend = switch,true,tag=我的页去更多推荐,desc=开启后移除我的页「更多推荐」整段
 
 [Script]
-http-response ^https?:\/\/wmapi\.meituan\.com\/api\/(v6\/home\/bottom\/tabs|v6\/home\/feeds\/(rcmdboard|tabs)|v10\/user\/functions\/list) script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/MeituanWaimai-loon.js?v=1, requires-body=true, timeout=10, argument=[{hide_home_cards},{hide_shenquan_tab},{hide_my_redbox},{hide_my_recommend}], tag=美团外卖精简v1
+http-response ^https?:\/\/wmapi\.meituan\.com\/api\/(v6\/home\/bottom\/tabs|v6\/home\/feeds\/(rcmdboard|tabs)|v10\/user\/functions\/list) script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/MeituanWaimai-loon.js?v=2, requires-body=true, timeout=10, argument=[{hide_home_cards},{hide_shenquan_tab},{hide_my_redbox},{hide_my_recommend}], tag=美团外卖精简v2
 
 [Mitm]
-hostname = wmapi.meituan.com, wmapi-mt.meituan.com, *.waimai.meituan.com, apimobile.meituan.com, mop.meituan.com
+hostname = wmapi.meituan.com, wmapi-mt.meituan.com, *.waimai.meituan.com, apimobile.meituan.com, mop.meituan.com, httpdns.meituan.com, httpdnsvip.meituan.com, httpdnsmultiapi.meituan.com, httpdnsmultiapivip.meituan.com

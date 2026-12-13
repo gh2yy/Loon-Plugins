@@ -1,0 +1,99 @@
+#!name = 美团精简
+#!desc = 转自ZenMoFiShi https://raw.githubusercontent.com/ZenmoFeiShi/Qx/refs/heads/main/MT.snippet
+#!author = ZenMoFiShi（原版 MT.snippet）；Loon 版转自杏九
+#!tag = 去广告, 美团
+#!icon = https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/62/80/20/62802016-bc1a-c053-2032-b16805d631d6/AppIcon-0-0-1x_U007emarketing-0-0-0-7-0-0-sRGB-85-220.png/512x512bb.jpg
+#!date = 2026-10-25
+#!loon_version = 3.2.1
+
+[Rule]
+# 阻断美团 Shark 私有长连接与 mquic 通道
+DOMAIN,shark-mt.meituan.com,REJECT
+DOMAIN,shark-default.meituan.com,REJECT
+DOMAIN,shark-dp.meituan.com,REJECT
+DOMAIN,shark-ps.meituan.com,REJECT
+DOMAIN,shark-wm.sankuai.com,REJECT
+DOMAIN,shark.dianping.com,REJECT
+AND,((DOMAIN-SUFFIX,meituan.com),(DOMAIN-KEYWORD,mquic-)),REJECT
+
+# 阻断 QUIC 及「我的」页核心接口 443 私有非 HTTPS 通道
+AND,((DOMAIN-SUFFIX,meituan.com),(PROTOCOL,QUIC)),REJECT
+AND,((DOMAIN-SUFFIX,sankuai.com),(PROTOCOL,QUIC)),REJECT
+AND,((DOMAIN-SUFFIX,dianping.com),(PROTOCOL,QUIC)),REJECT
+AND,((DOMAIN,mt-personalcenter.meituan.com),(DEST-PORT,443),(NOT,((PROTOCOL,HTTPS)))),REJECT
+AND,((DOMAIN,feedguess.meituan.com),(DEST-PORT,443),(NOT,((PROTOCOL,HTTPS)))),REJECT
+
+# 阻断 HTTPDNS
+DOMAIN,httpdnsmultiapi.meituan.com,REJECT
+DOMAIN,httpdnsmultiapivip.meituan.com,REJECT
+DOMAIN,httpdns.meituan.com,REJECT
+DOMAIN,httpdnsvip.meituan.com,REJECT
+DOMAIN,dnspod.meituan.httpdns.qcloud.com,REJECT
+DOMAIN,dnspod.meituan.httpdns.start.qcloud.com,REJECT
+
+# 阻断美团长连接与 HTTPDNS 直连 IP（不带 no-resolve，严格还原原版 QX）
+IP-CIDR,202.90.108.13/32,REJECT
+IP-CIDR,202.90.110.46/32,REJECT
+IP-CIDR,202.90.108.69/32,REJECT
+IP-CIDR,202.90.110.45/32,REJECT
+IP-CIDR,202.90.108.68/32,REJECT
+IP-CIDR,202.90.110.48/32,REJECT
+IP-CIDR,202.90.108.67/32,REJECT
+IP-CIDR,202.90.110.36/32,REJECT
+IP-CIDR,202.90.108.54/32,REJECT
+IP-CIDR,202.90.108.55/32,REJECT
+IP-CIDR,203.76.217.51/32,REJECT
+IP-CIDR,203.76.217.53/32,REJECT
+IP-CIDR,203.76.217.241/32,REJECT
+IP-CIDR,203.76.217.243/32,REJECT
+IP-CIDR,103.202.146.30/32,REJECT
+IP-CIDR,103.202.146.49/32,REJECT
+IP-CIDR,101.50.8.64/32,REJECT
+IP-CIDR,103.63.160.64/32,REJECT
+IP-CIDR,103.63.160.69/32,REJECT
+IP-CIDR,103.37.155.77/32,REJECT
+IP-CIDR,103.37.155.60/32,REJECT
+IP-CIDR,111.230.0.200/32,REJECT
+IP-CIDR,139.9.47.231/32,REJECT
+IP-CIDR,121.37.4.167/32,REJECT
+IP-CIDR,119.29.126.219/32,REJECT
+IP-CIDR,106.55.217.56/32,REJECT
+IP-CIDR,103.37.152.224/32,REJECT
+IP-CIDR,119.29.48.215/32,REJECT
+IP-CIDR,42.193.128.160/32,REJECT
+IP-CIDR6,2405:1480:3000:303b::303b/128,REJECT
+IP-CIDR6,2405:1480:1000:3::1e/128,REJECT
+IP-CIDR6,2405:1480:1000:4::15/128,REJECT
+IP-CIDR6,2402:4e00:40:40::2:373/128,REJECT
+
+[Rewrite]
+# HTTPDNS 兜底拦截
+^https?:\/\/(httpdns|httpdnsvip|httpdnsmultiapi|httpdnsmultiapivip)\.meituan\.com\/ reject
+^http:\/\/103\.37\.155\.60\/fetch reject
+
+# 强制刷新底栏 AI 配置（破 304 缓存）
+^https?:\/\/apimobile\.meituan\.com\/aggroup\/indexTab header-del If-None-Match
+^https?:\/\/apimobile\.meituan\.com\/aggroup\/indexTab header-del If-Modified-Since
+^https?:\/\/assistify\.meituan\.com\/assistant\/getAppClientHornConfig header-del If-None-Match
+^https?:\/\/assistify\.meituan\.com\/assistant\/getAppClientHornConfig header-del If-Modified-Since
+
+# 强制刷新「我的」页接口并降级为 gzip
+^https?:\/\/mt-personalcenter\.meituan\.com(?::443)?\/usercenter\/display header-del If-None-Match
+^https?:\/\/mt-personalcenter\.meituan\.com(?::443)?\/usercenter\/display header-del If-Modified-Since
+^https?:\/\/mt-personalcenter\.meituan\.com(?::443)?\/usercenter\/display header-replace Accept-Encoding gzip
+^https?:\/\/feedguess\.meituan\.com\/lycoris\/scene\/(gwc_feed1_2265|personalcenter_2154)(\?|$) header-del If-None-Match
+^https?:\/\/feedguess\.meituan\.com\/lycoris\/scene\/(gwc_feed1_2265|personalcenter_2154)(\?|$) header-del If-Modified-Since
+^https?:\/\/feedguess\.meituan\.com\/lycoris\/scene\/(gwc_feed1_2265|personalcenter_2154)(\?|$) header-replace Accept-Encoding gzip
+
+[Script]
+http-response ^https?:\/\/apimobile\.meituan\.com\/aggroup\/indexTab script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Meituan-slim.js, requires-body=true, timeout=10, tag=美团底栏精简
+http-response ^https?:\/\/feedguess\.meituan\.com\/lycoris\/scene\/(gwc_feed1_2265|personalcenter_2154)(\?|$) script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Meituan-slim.js, requires-body=true, timeout=10, tag=美团购物车与我的推荐流
+http-response ^https?:\/\/mt-personalcenter\.meituan\.com(?::443)?\/usercenter\/display script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Meituan-slim.js, requires-body=true, timeout=10, tag=美团我的页精简
+http-response ^https?:\/\/apimobile\.meituan\.com\/group\/v1\/deal\/searchpage\/defaultword script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Meituan-slim.js, requires-body=true, timeout=10, tag=美团搜索默认词
+http-response ^https?:\/\/apimobile\.meituan\.com\/group\/v1\/deal\/searchpage\/hotword\/city\/divide\/hotrecommend\/ script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Meituan-slim.js, requires-body=true, timeout=10, tag=美团搜索热榜
+http-response ^https?:\/\/assistify\.meituan\.com\/assistant\/getAppClientHornConfig script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Meituan-slim.js, requires-body=true, timeout=10, tag=美团AI助手配置
+http-response ^https?:\/\/mop\.meituan\.com\/mop\/entry\/shoppingCartEntry script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Meituan-slim.js, requires-body=true, timeout=10, tag=美团购物车横幅
+http-response ^https?:\/\/mop\.meituan\.com\/api\/entryModule\/startupPicture script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Meituan-slim.js, requires-body=true, timeout=10, tag=美团开屏广告
+
+[Mitm]
+hostname = apimobile.meituan.com, feedguess.meituan.com, mop.meituan.com, mt-personalcenter.meituan.com, assistify.meituan.com, httpdns.meituan.com, httpdnsvip.meituan.com, httpdnsmultiapi.meituan.com, httpdnsmultiapivip.meituan.com
