@@ -1,0 +1,13 @@
+#!name = 美团外卖去广告（诊断版 v0）
+#!desc = 诊断版：只加 MITM 域名、不拦任何通道，用于抓包确认开屏/首页/搜索/我的页广告走哪条接口。正式版将在抓包后同链接更新。
+#!author = Muse
+#!date = 2026-12-13
+#!tag = 美团外卖,去广告
+#!icon = https://raw.githubusercontent.com/luestr/IconResource/main/App_icon/120px/MeiTuan.png
+
+# 修改日志：
+# - 2026-12-13 Muse：新建。美团主 App 插件的 8 个脚本接口在美团外卖 8.88.0 包内均为 0 命中，不能直接套用；
+#   其 46 条 REJECT（Shark 长连 + MQUIC + HTTPDNS 全拦）是主 App 变卡的主因，外卖版先不拦通道，抓包定案后再做最小拦截。
+
+[Mitm]
+hostname = wmapi.meituan.com, wmapi-mt.meituan.com, *.waimai.meituan.com, apimobile.meituan.com, mop.meituan.com
