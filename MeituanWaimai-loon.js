@@ -1,4 +1,4 @@
-// 美团外卖精简 v3（Muse，2026-12-13）
+// 美团外卖精简 v4（Muse，2026-12-13）
 // 改 wmapi 直连接口响应；通道规则在插件 Rule 段（杏九版），单开本插件、勿与美团精简同开。
 // 开关经 Loon [Argument] 传入 $argument；解析失败或开关关时原样放行。
 (function () {
@@ -11,6 +11,7 @@
   }
   function on(name) { return cfg[name] !== false; }
   var url = ($request && $request.url) || '';
+  try { console.log('[MeituanWaimai v4] hit ' + url.split('?')[0]); } catch (e) {}
   var body = $response && $response.body;
   if (!body) { $done({}); return; }
   var obj;
@@ -64,6 +65,10 @@
     }
   }
 
-  if (changed) $done({ body: JSON.stringify(obj) });
+  if (changed) {
+    var headers = {};
+    try { var rh = ($response && $response.headers) || {}; for (var k in rh) { if (!/^(content-encoding|content-length)$/i.test(k)) headers[k] = rh[k]; } } catch (e) {}
+    $done({ body: JSON.stringify(obj), headers: headers });
+  }
   else $done({});
 })();

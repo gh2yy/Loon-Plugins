@@ -1,5 +1,5 @@
-#!name = 美团外卖精简 v3
-#!desc = 基于杏九美团插件的通道规则（Shark/MQUIC/QUIC/HTTPDNS 拦截，含 IP 段）逼 wmapi 回落直连，再删首页拼好饭/神抢手双卡与运营横幅、底栏神券 tab、我的页神券条/收藏/钱包/食安横幅/更多推荐。单开本插件即可，不要与美团精简同时开（通道规则重复）。v3 给 wmapi 四接口补强刷 Rewrite、脚本正则容忍 :443 与 wmapi-mt、MITM 撤 *.waimai 通配。若出现首页/详情无网络立刻关掉本插件回报。
+#!name = 美团外卖精简 v4
+#!desc = 基于杏九美团插件的通道规则（Shark/MQUIC/QUIC/HTTPDNS 拦截，含 IP 段）逼 wmapi 回落直连，再删首页拼好饭/神抢手双卡与运营横幅、底栏神券 tab、我的页神券条/收藏/钱包/食安横幅/更多推荐。单开本插件即可，不要与美团精简同时开（通道规则重复）。v4 据 capture533 定案：wmapi 四接口已直连 200 且响应含目标模块、脚本未改，问题在脚本层；v4 四接口分开挂脚本、脚本加日志与响应头修正。若出现首页/详情无网络立刻关掉本插件回报。
 #!author = Muse
 #!date = 2026-12-13
 #!tag = 美团外卖,精简,去广告
@@ -11,6 +11,8 @@
 #   神券 tab=bottom/tabs dynamic_tab_list id=9；我的页=functions/list 的 wm_card/func_tips/my_favorite/
 #   category_list code=5(钱包)/code=4(更多推荐)/food_safety_banner。二楼为 Mach bundle
 #   (mach_pro_waimai_white_collar_second_floor) + WMSecondFloorAPILoader，数据接口抓包未覆盖，待补。
+# - 2026-12-13 Muse：v4。capture533 定案 wmapi 四接口直连 200、响应含双卡/横幅/神券/红框未改，
+#   强刷非根因；四接口分开挂脚本（弃一条正则交替），脚本加 console.log 与 $done 响应头修正。
 # - 2026-12-13 Muse：v3。实测 v2 二楼/我的页底部推荐消失（通道副作用）但双卡/横幅/神券 tab/红框还在，
 #   且与美团精简同开时详情 H-152。v3：wmapi 四接口补删 If-None-Match/If-Modified-Since+Accept-Encoding gzip 强刷，
 #   脚本正则容忍 :443/wmapi-mt，MITM 撤 *.waimai.meituan.com 通配（v2 独有项，疑影响详情），单开本插件。
@@ -108,7 +110,10 @@ hide_my_redbox = switch,true,tag=我的页去神券/收藏/钱包,desc=开启后
 hide_my_recommend = switch,true,tag=我的页去更多推荐,desc=开启后移除我的页「更多推荐」整段
 
 [Script]
-http-response ^https?:\/\/wmapi(?:-mt)?\.meituan\.com(?::443)?\/api\/(v6\/home\/bottom\/tabs|v6\/home\/feeds\/(rcmdboard|tabs)|v10\/user\/functions\/list) script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/MeituanWaimai-loon.js?v=3, requires-body=true, timeout=10, argument=[{hide_home_cards},{hide_shenquan_tab},{hide_my_redbox},{hide_my_recommend}], tag=美团外卖精简v3
+http-response ^https?:\/\/wmapi(?:-mt)?\.meituan\.com(?::443)?\/api\/v6\/home\/bottom\/tabs script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/MeituanWaimai-loon.js?v=4, requires-body=true, timeout=10, argument=[{hide_home_cards},{hide_shenquan_tab},{hide_my_redbox},{hide_my_recommend}], tag=外卖底栏去神券v4
+http-response ^https?:\/\/wmapi(?:-mt)?\.meituan\.com(?::443)?\/api\/v6\/home\/feeds\/rcmdboard script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/MeituanWaimai-loon.js?v=4, requires-body=true, timeout=10, argument=[{hide_home_cards},{hide_shenquan_tab},{hide_my_redbox},{hide_my_recommend}], tag=外卖首页去双卡v4
+http-response ^https?:\/\/wmapi(?:-mt)?\.meituan\.com(?::443)?\/api\/v6\/home\/feeds\/tabs script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/MeituanWaimai-loon.js?v=4, requires-body=true, timeout=10, argument=[{hide_home_cards},{hide_shenquan_tab},{hide_my_redbox},{hide_my_recommend}], tag=外卖首页去横幅v4
+http-response ^https?:\/\/wmapi(?:-mt)?\.meituan\.com(?::443)?\/api\/v10\/user\/functions\/list script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/MeituanWaimai-loon.js?v=4, requires-body=true, timeout=10, argument=[{hide_home_cards},{hide_shenquan_tab},{hide_my_redbox},{hide_my_recommend}], tag=外卖我的页精简v4
 
 [Mitm]
 hostname = wmapi.meituan.com, wmapi-mt.meituan.com, apimobile.meituan.com, feedguess.meituan.com, mop.meituan.com, mt-personalcenter.meituan.com, assistify.meituan.com, httpdns.meituan.com, httpdnsvip.meituan.com, httpdnsmultiapi.meituan.com, httpdnsmultiapivip.meituan.com

@@ -1,4 +1,4 @@
-#!name = 美团精简
+#!name = 美团精简 v1
 #!desc = 转自ZenMoFiShi https://raw.githubusercontent.com/ZenmoFeiShi/Qx/refs/heads/main/MT.snippet
 #!author = ZenMoFiShi（原版 MT.snippet）；Loon 版转自杏九
 #!tag = 去广告, 美团
@@ -86,14 +86,14 @@ IP-CIDR6,2402:4e00:40:40::2:373/128,REJECT
 ^https?:\/\/feedguess\.meituan\.com\/lycoris\/scene\/(gwc_feed1_2265|personalcenter_2154)(\?|$) header-replace Accept-Encoding gzip
 
 [Script]
-http-response ^https?:\/\/apimobile\.meituan\.com\/aggroup\/indexTab script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Meituan-slim.js, requires-body=true, timeout=10, tag=美团底栏精简
-http-response ^https?:\/\/feedguess\.meituan\.com\/lycoris\/scene\/(gwc_feed1_2265|personalcenter_2154)(\?|$) script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Meituan-slim.js, requires-body=true, timeout=10, tag=美团购物车与我的推荐流
-http-response ^https?:\/\/mt-personalcenter\.meituan\.com(?::443)?\/usercenter\/display script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Meituan-slim.js, requires-body=true, timeout=10, tag=美团我的页精简
-http-response ^https?:\/\/apimobile\.meituan\.com\/group\/v1\/deal\/searchpage\/defaultword script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Meituan-slim.js, requires-body=true, timeout=10, tag=美团搜索默认词
-http-response ^https?:\/\/apimobile\.meituan\.com\/group\/v1\/deal\/searchpage\/hotword\/city\/divide\/hotrecommend\/ script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Meituan-slim.js, requires-body=true, timeout=10, tag=美团搜索热榜
-http-response ^https?:\/\/assistify\.meituan\.com\/assistant\/getAppClientHornConfig script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Meituan-slim.js, requires-body=true, timeout=10, tag=美团AI助手配置
-http-response ^https?:\/\/mop\.meituan\.com\/mop\/entry\/shoppingCartEntry script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Meituan-slim.js, requires-body=true, timeout=10, tag=美团购物车横幅
-http-response ^https?:\/\/mop\.meituan\.com\/api\/entryModule\/startupPicture script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Meituan-slim.js, requires-body=true, timeout=10, tag=美团开屏广告
+http-response ^https?:\/\/apimobile\.meituan\.com\/aggroup\/indexTab script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Meituan-slim.js?v=1, requires-body=true, timeout=10, tag=美团底栏精简
+http-response ^https?:\/\/feedguess\.meituan\.com\/lycoris\/scene\/(gwc_feed1_2265|personalcenter_2154)(\?|$) script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Meituan-slim.js?v=1, requires-body=true, timeout=10, tag=美团购物车与我的推荐流
+http-response ^https?:\/\/mt-personalcenter\.meituan\.com(?::443)?\/usercenter\/display script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Meituan-slim.js?v=1, requires-body=true, timeout=10, tag=美团我的页精简
+http-response ^https?:\/\/apimobile\.meituan\.com\/group\/v1\/deal\/searchpage\/defaultword script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Meituan-slim.js?v=1, requires-body=true, timeout=10, tag=美团搜索默认词
+http-response ^https?:\/\/apimobile\.meituan\.com\/group\/v1\/deal\/searchpage\/hotword\/city\/divide\/hotrecommend\/ script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Meituan-slim.js?v=1, requires-body=true, timeout=10, tag=美团搜索热榜
+http-response ^https?:\/\/assistify\.meituan\.com\/assistant\/getAppClientHornConfig script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Meituan-slim.js?v=1, requires-body=true, timeout=10, tag=美团AI助手配置
+http-response ^https?:\/\/mop\.meituan\.com\/mop\/entry\/shoppingCartEntry script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Meituan-slim.js?v=1, requires-body=true, timeout=10, tag=美团购物车横幅
+http-response ^https?:\/\/mop\.meituan\.com\/api\/entryModule\/startupPicture script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Meituan-slim.js?v=1, requires-body=true, timeout=10, tag=美团开屏广告
 
 [Mitm]
 hostname = apimobile.meituan.com, feedguess.meituan.com, mop.meituan.com, mt-personalcenter.meituan.com, assistify.meituan.com, httpdns.meituan.com, httpdnsvip.meituan.com, httpdnsmultiapi.meituan.com, httpdnsmultiapivip.meituan.com
