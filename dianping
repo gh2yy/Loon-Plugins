@@ -1,10 +1,11 @@
-#!name = 大众点评精简 v3
-#!desc = 搜索页「搜索发现」「点评热点」改为回送合法空响应（内容不显示、且不触发 reject 的失败重试，搜索历史不再被拖慢），拦截开屏配置阻断开屏素材预下载，改写首页数据去掉右上角签到/金币入口与金刚区下方「点评榜单/免费试」运营位，改写「我的」页数据去掉笔记达人中心整节、免费试/大众评审/领点金币/活动中心四宫格与「发布第一篇笔记」引导，并改写 halo 配置去掉「我的」页底部「我的收藏/最近浏览」整段；首页信息流（上海频道金刚区下方瀑布流）以单张占位卡响应替换（可在参数里关「去首页信息流」），信息流主体不再显示，只剩约 1pt 高白色细条与「到底」页脚（已实测确认）；顶部频道（城市频道如上海/热点/附近/关注）可在参数里逐个开关隐藏，默认全保留，四个全开时自动保留城市频道避免空列表被 App 判无效。注意：已缓存的开屏素材与页面配置不会被本插件清除，启用后冷启一两次待缓存刷新即生效；开屏素材存量顽固时可删装点评一次清掉。独立重构版 v3：自带点评 Shark 通道拦截（shark-dp/shark.dianping/mquic-dp/202.90 接入 IP），不再依赖美团插件逼 mapi 直连；HTTPDNS 放行以免打断外卖详情，可与美团外卖精简同开，美团精简请关掉。重构思路与外卖 v8 一致：HTTPDNS 只精准拦查 shark 的 fetch/multifetch、其余解析放行，不整域封杀；通道只留点评 Shark 域名+mquic-dp+QUIC+202.90 接入 IP(no-resolve)。
+#!name = 大众点评精简 v4
+#!desc = 搜索页「搜索发现」「点评热点」改为回送合法空响应（内容不显示、且不触发 reject 的失败重试，搜索历史不再被拖慢），拦截开屏配置阻断开屏素材预下载，改写首页数据去掉右上角签到/金币入口与金刚区下方「点评榜单/免费试」运营位，改写「我的」页数据去掉笔记达人中心整节、免费试/大众评审/领点金币/活动中心四宫格与「发布第一篇笔记」引导，并改写 halo 配置去掉「我的」页底部「我的收藏/最近浏览」整段；首页信息流（上海频道金刚区下方瀑布流）以单张占位卡响应替换（可在参数里关「去首页信息流」），信息流主体不再显示，只剩约 1pt 高白色细条与「到底」页脚（已实测确认）；顶部频道（城市频道如上海/热点/附近/关注）可在参数里逐个开关隐藏，默认全保留，四个全开时自动保留城市频道避免空列表被 App 判无效。注意：已缓存的开屏素材与页面配置不会被本插件清除，启用后冷启一两次待缓存刷新即生效；开屏素材存量顽固时可删装点评一次清掉。独立重构版 v4：自带点评 Shark 通道拦截（shark-dp/shark.dianping/mquic-dp/202.90 接入 IP），不再依赖美团插件逼 mapi 直连；HTTPDNS 放行以免打断外卖详情，可与美团外卖精简同开，美团精简请关掉。重构思路与外卖 v8 一致：HTTPDNS 只精准拦查 shark 的 fetch/multifetch、其余解析放行，不整域封杀；通道只留点评 Shark 域名+mquic-dp+QUIC+202.90 接入 IP(no-resolve)。
 #!author = Muse & 杏九
 #!date = 2026-12-14
 #!tag = 大众点评,搜索,开屏广告,签到入口,首页运营位,我的页,首页信息流,顶部频道
 
 # 修改日志：
+# - 2026-12-14 Muse：v4。用户实测 v3（或 CDN 未刷到的 v2）开屏广告出现、首页/我的页精简全失效——202.90 接入段+精准 HTTPDNS 不足以逼 mapi 直连。v4 加回 HTTPDNS 域名拦截与 HTTPDNS 服务器 IP 组（点评/外卖包内 NVIPStrategy 名单：203.76.217/103.202.146/101.50.8.64/103.63.160/103.37.155/119.29.48.215/42.193.128.160 及 IPv6，带 no-resolve），仍不加腾讯云 HTTPDNS 厂商 IP（111.230/139.9/121.37/119.29.126/106.55/103.37.152.224）以保外卖详情。待真机验证点评精简恢复与外卖详情是否受影响。
 # - 2026-12-14 Muse：v3 重构（用户授权按自己思路重构，与外卖 v8 同构）。新增 HTTPDNS 精准拦截：只 reject 参数 dm/dms 含 shark 的 fetch/multifetch 查询，其余域名解析放行，避免整域封杀 HTTPDNS 连带打断外卖食品详情；MITM 增加 httpdns 四域名供 https 查询命中精准规则。原精简脚本、开关、通道规则其余不动。待真机验证：关美团精简、与外卖 v8 同开，点评精简是否仍在、外卖详情是否正常。
 # - 2026-12-14 Muse：v2。对照用户给的三份参考美团插件，IP 规则补 no-resolve（ZenmoFeiShi/niu93 原写法，只拦直连 IP、不触发域名解析匹配）；其余与 v1 一致。
 # - 2026-12-14 Muse：v1 独立版。用户重开专线并指出关掉美团插件点评精简即失效——依赖定案：精简脚本本身无通道能力，靠美团插件拦 Shark/HTTPDNS/IP 逼 mapi.dianping.com 直连才命中；域名层单独拦已实测无效（美团精简 v2 撤 IP 后点评+外卖精简全失），故本版自带点评 Shark 域名+mquic-dp+QUIC+202.90 接入 IP 段，HTTPDNS 服务器放行（全套 33 条 IP 曾打断外卖食品详情，本版二分只留接入段）。原精简脚本与开关原样不动。待真机验证：关美团精简、只开本插件+外卖精简，点评精简是否仍在、外卖详情是否正常。
@@ -33,6 +34,33 @@ IP-CIDR,202.90.110.46/32,REJECT,no-resolve
 IP-CIDR,202.90.110.45/32,REJECT,no-resolve
 IP-CIDR,202.90.110.48/32,REJECT,no-resolve
 IP-CIDR,202.90.110.36/32,REJECT,no-resolve
+
+# HTTPDNS 域名拦截（v4 加回：精准拦截不足以逼直连）
+DOMAIN,httpdnsmultiapi.meituan.com,REJECT
+DOMAIN,httpdnsmultiapivip.meituan.com,REJECT
+DOMAIN,httpdns.meituan.com,REJECT
+DOMAIN,httpdnsvip.meituan.com,REJECT
+DOMAIN,dnspod.meituan.httpdns.qcloud.com,REJECT
+DOMAIN,dnspod.meituan.httpdns.start.qcloud.com,REJECT
+
+# HTTPDNS 服务器 IP（包内 NVIPStrategy 名单，no-resolve）；腾讯云厂商 IP 不加，保外卖详情
+IP-CIDR,203.76.217.51/32,REJECT,no-resolve
+IP-CIDR,203.76.217.53/32,REJECT,no-resolve
+IP-CIDR,203.76.217.241/32,REJECT,no-resolve
+IP-CIDR,203.76.217.243/32,REJECT,no-resolve
+IP-CIDR,103.202.146.30/32,REJECT,no-resolve
+IP-CIDR,103.202.146.49/32,REJECT,no-resolve
+IP-CIDR,101.50.8.64/32,REJECT,no-resolve
+IP-CIDR,103.63.160.64/32,REJECT,no-resolve
+IP-CIDR,103.63.160.69/32,REJECT,no-resolve
+IP-CIDR,103.37.155.77/32,REJECT,no-resolve
+IP-CIDR,103.37.155.60/32,REJECT,no-resolve
+IP-CIDR,119.29.48.215/32,REJECT,no-resolve
+IP-CIDR,42.193.128.160/32,REJECT,no-resolve
+IP-CIDR6,2405:1480:3000:303b::303b/128,REJECT,no-resolve
+IP-CIDR6,2405:1480:1000:3::1e/128,REJECT,no-resolve
+IP-CIDR6,2405:1480:1000:4::15/128,REJECT,no-resolve
+IP-CIDR6,2402:4e00:40:40::2:373/128,REJECT,no-resolve
 
 [Argument]
 home_hide_feed = switch,true,tag=去首页信息流,desc=开启后首页上海频道金刚区下方信息流只剩一张占位卡与到底页脚；关掉则恢复原信息流
