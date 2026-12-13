@@ -1,3 +1,4 @@
+// 原作者：ccyykk666、sooyaaabo、MaYIHEI（中国移动插件作者）；2026-12-13 自 loon.103516.xyz 镜像转存，未改逻辑。
 (function () {
   "use strict";
 

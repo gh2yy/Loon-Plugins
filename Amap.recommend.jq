@@ -1,3 +1,4 @@
+# 原作者：RuCu6、kokoryh、ishowshu、可莉（高德地图插件作者）；2026-12-13 自 loon.103516.xyz 镜像转存，未改逻辑。
 .data.toolsRecommend.data.default = [
   {
     "icon": "https://img.alicdn.com/imgextra/i2/O1CN01O0YMD11YErxMTcEm7_!!6000000003028-2-tps-180-180.png,https://gw.alicdn.com/imgextra/i2/O1CN01O0YMD11YErxMTcEm7_!!6000000003028-2-tps-180-180.png",

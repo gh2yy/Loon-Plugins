@@ -1,3 +1,4 @@
+// 原作者：杏九（xingjiu29/Taobao）；本仓库为合并维护版。
 function b64dec(s) {
   var c = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
   var out = [], buf = 0, bits = 0;

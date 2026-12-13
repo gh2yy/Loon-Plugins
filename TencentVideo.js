@@ -1,3 +1,4 @@
+// 原作者：ZenmoFeiShi（TG @ZenMoFiShi）；2026-12-13 自 loon.103516.xyz 镜像转存，未改逻辑。
 (() => {
   const TAB_DROP_KEYS = ["smallvideo_entrance", "goods_entrance"];
   const TAB_DROP_TITLES = ["短剧", "好物"];

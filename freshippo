@@ -1,5 +1,6 @@
 #!name = 盒马去广告 v3
 #!desc = 移除开屏广告、移除弹窗广告、精简首页、精简购物车页、精简我的页，支持自定义我的页；v3 全局拦 QUIC 诊断版，验接口是否走 QUIC 绕过脚本
+#!author = 杏九（xingjiu29，原版）；Muse（QUIC 诊断改版）
 #!tag = 去广告
 #!icon = https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/62/87/c5/6287c516-8cb9-0605-796c-f33f1fb8acaf/AppIcon-0-1x_U007emarketing-0-8-0-sRGB-85-220-0.png/512x512bb.jpg
 #!loon_version = 3.5.3(1014)

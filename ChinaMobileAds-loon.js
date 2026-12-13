@@ -1,3 +1,4 @@
+// 原作者：ddgksf2013（墨鱼手记，QX 版 ChinaMobileAds.conf）；Loon 转换 gh2yy/Muse。
 (function () {
   'use strict';
   const BLANK_BASE = 'https://ddgksf2013.top/__qx_chinamobile_blank__/';

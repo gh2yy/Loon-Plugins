@@ -1,3 +1,4 @@
+// 原作者：RuCu6、Keywos、可莉（网易云音乐插件作者）；2026-12-13 自 loon.103516.xyz 镜像转存，未改逻辑。
 const url = $request.url;
 const header = $request.headers;
 const isNetEase = url.includes("/interface") && url.includes(".music.163.com/");

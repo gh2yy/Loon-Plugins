@@ -1,3 +1,4 @@
+# 原作者：kokoryh（哔哩哔哩插件作者 RuCu6、kokoryh、可莉）；2026-12-13 自 loon.103516.xyz 镜像转存，未改逻辑。
 .data.tab = [
     {
         pos: 1,
