@@ -1,5 +1,5 @@
-// 美团外卖精简 v1（Muse，2026-12-13）
-// 只改 wmapi 直连接口响应，绝不拦 Shark/MQUIC/HTTPDNS 通道（通道拦截会打断食品详情页并触发风控）。
+// 美团外卖精简 v3（Muse，2026-12-13）
+// 改 wmapi 直连接口响应；通道规则在插件 Rule 段（杏九版），单开本插件、勿与美团精简同开。
 // 开关经 Loon [Argument] 传入 $argument；解析失败或开关关时原样放行。
 (function () {
   var ARG_KEYS = ['hide_home_cards', 'hide_shenquan_tab', 'hide_my_redbox', 'hide_my_recommend'];
@@ -42,9 +42,9 @@
   } else if (url.indexOf('/api/v10/user/functions/list') !== -1) {
     if (on('hide_my_redbox')) {
       // 神券膨胀条 wm_card、我的收藏 my_favorite、食安横幅 food_safety_banner：置 show=false 并清空关键字段
-      if (data.wm_card) { data.wm_card.show = false; data.wm_card.string_data = '{}'; changed = true; }
-      if (data.my_favorite) { data.my_favorite.fun_list = []; data.my_favorite.show_title = 0; changed = true; }
-      if (data.food_safety_banner) { data.food_safety_banner.title = ''; data.food_safety_banner.link = ''; changed = true; }
+      if (data.wm_card) { data.wm_card.show = false; data.wm_card.string_data = '{}'; data.wm_card.title=''; data.wm_card.description=''; data.wm_card.link=''; changed = true; }
+      if (data.my_favorite) { data.my_favorite.fun_list = []; data.my_favorite.show_title = 0; data.my_favorite.cat_title=''; changed = true; }
+      if (data.food_safety_banner) { data.food_safety_banner.title = ''; data.food_safety_banner.link = ''; data.food_safety_banner.button_text=''; data.food_safety_banner.bg_image=null; changed = true; }
       // 神券待使用条 = 我的资产首项 func_tips
       if (Array.isArray(data.category_list)) {
         data.category_list.forEach(function (c) {
