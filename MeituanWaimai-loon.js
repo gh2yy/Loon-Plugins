@@ -1,5 +1,5 @@
-// 美团外卖精简 v5（Muse，2026-12-13）
-// 改 wmapi 直连接口响应；通道规则在插件 Rule 段（杏九版），单开本插件、勿与美团精简同开。
+// 美团外卖精简 v6（Muse，2026-12-13）
+// 改 wmapi 直连接口响应；独立版通道规则在插件 Rule 段，可与大众点评精简同开、勿与美团精简同开。
 // 开关经 Loon [Argument] 传入 $argument；解析失败或开关关时原样放行。
 (function () {
   var ARG_KEYS = ['hide_home_cards', 'hide_shenquan_tab', 'hide_my_redbox', 'hide_my_recommend'];
@@ -11,7 +11,7 @@
   }
   function on(name) { return cfg[name] !== false; }
   var url = ($request && $request.url) || '';
-  try { console.log('[MeituanWaimai v5] hit ' + url.split('?')[0]); } catch (e) {}
+  try { console.log('[MeituanWaimai v6] hit ' + url.split('?')[0]); } catch (e) {}
   var body = $response && $response.body;
   if (!body) { $done({}); return; }
   var obj;
