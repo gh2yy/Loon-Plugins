@@ -1,0 +1,29 @@
+#!name = 爱奇艺体育
+#!desc = 过滤爱奇艺体育广告
+#!openUrl = https://apps.apple.com/app/id542636127
+#!author = mist-whisper[https://github.com/mist-whisper]
+#!tag = 去广告
+#!system = 
+#!system_version = 
+#!loon_version = 3.5.3(1014)
+#!homepage = https://github.com/gh2yy/Loon-Plugins
+#!icon = https://raw.githubusercontent.com/sooyaaabo/IconLibrary/main/App/IQIYI_Ssports.png
+#!date = 2026-11-02 21:00
+
+# 2026-12-13 自 loon.103516.xyz/Plugin/IQIYI_Ssports.lpx 镜像转存（原站已打不开），
+# 取 ifflagged/Romeo 同步的 Official 版（插件日期 2026-11-02 21:00）；
+# 依赖的脚本/jq 一并转存本仓库并改指 raw 链接，规则与逻辑未改。
+
+[Rewrite]
+# 搜索框 - 热词资讯
+response if ${url} ~= /^https:\/\/json\.ssports\.com\/json\/recommend/i then response.json.jq(".retData |= (del(.mybanner, .databanner10) | select(. != {}))")
+
+# 我的页面 - 推广和回放模块
+response if ${url} ~= /^https:\/\/show\.ssports\.com\/x\?brand/i then response.json.jq("del(.retData.mybanner, .retData.databanner10)")
+response if ${url} ~= /^https:\/\/json\.ssports\.com\/json\/channel\/ios\/v2\/newMy\.json$/i then response.json.jq("(.retData.moduleList) |= map(select((.isAd != 1) and (.moduleName | test(\"回放|集锦\") | not)))")
+
+# 开屏广告
+request if ${url} ~= /^https:\/\/show\.ssports\.com\/s\?brand/i then reject_dict(200)
+
+[MitM]
+hostname = json.ssports.com, show.ssports.com
