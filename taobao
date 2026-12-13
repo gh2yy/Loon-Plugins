@@ -6,7 +6,7 @@
 #!loon_version = 3.5.4(1028)
 
 # 合并版说明（2026-12-11 v14，用户同意合并；v10 购物车空占位仍在，v11 改推荐请求不回 container 已去掉占位文案，v12/v13 灰底仍在且回 FAIL 让占位文案回归，v14 回到 v11 行为；v15 删信息流 quanzhantui_ad 全站推广告卡（guess 判据加 bizName/tanx 标记））
-# - 基底为杏九 xingjiu29/Taobao 插件全量功能（参数开关保留），脚本托管在本仓库。
+# - 基底为杏九 Taobao 插件全量功能（参数开关保留），脚本托管在本仓库。
 # - Taobao.js 三处补丁：首页删 splashFeedsSection/topViewSplashSection 并中和内嵌
 #   commercialAd（hotStart/coldStart 置 false）；购物车整段删 recomm 配置去空占位。
 #   本地拿 16:49 抓包模拟验证：广告卡 4→0、hotStart true 4→0、tab 清理与推荐保留正常。

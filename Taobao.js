@@ -1,4 +1,4 @@
-// 原作者：杏九（xingjiu29/Taobao）；本仓库为合并维护版，含 Muse 三处补丁（删开屏信息流卡、中和 commercialAd、购物车删 recomm）。
+// 原作者：杏九（Taobao）；本仓库为合并维护版，含 Muse 三处补丁（删开屏信息流卡、中和 commercialAd、购物车删 recomm）。
 (function () {
 
   const isRequestPhase = typeof $response === "undefined" || !$response;

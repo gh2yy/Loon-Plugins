@@ -15,7 +15,7 @@ Loon 自用插件，已标注上游作者
 [@RuCu6](https://github.com/RuCu6)
 [@kokoryh](https://github.com/kokoryh)
 [@ishowshu](https://github.com/ishowshu)
-[@xingjiu29](https://github.com/xingjiu29)
+[杏九](https://github.com/xingjiu29)
 [@ddgksf2013](https://github.com/ddgksf2013)
 [@mist-whisper](https://github.com/mist-whisper)
 [@zirawell](https://github.com/zirawell)
