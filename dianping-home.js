@@ -1,6 +1,9 @@
 // 大众点评 - 去首页签到/金币入口、榜单/免费试运营位与「我的」页运营模块（dpobject 改写）
 // AES-128-CBC 解密（静态密钥，逆向自 DPScope）→ gzip 解压 → dpobject 手术 → stored-gzip 重压 → 加密回送。
-// - dphomepage/homeframe.bin：删除根部「秒杀权益/签到入口」对象（picasso=pexus-seckill-benefits），即右上角签到/金币入口。
+// - dphomepage/homeframe.bin：删除根部「秒杀权益/签到入口」对象（picasso=pexus-seckill-benefits），即右上角签到/金币入口；
+//   并按 [Argument] 开关过滤顶部频道列表 sceneTabList（字段 0x39b6，按 bizType 识别：
+//   home=城市频道如上海、hottopic=热点、nearby_2=附近、newfollow=关注），开关默认关=保留；
+//   过滤后为空时兜底保留城市频道（无则保留第一项），因 App 把空 sceneTabList 判 invalid 并丢弃整份响应。
 // - dphomepage/indexmodules.bin：从运营位数组中摘除 HomeOperationIconSectionNew 组件，即金刚区下方「点评榜单 / 免费试」两张卡。
 // - mytabfeedpromotev2.bin（JSON 载荷）：从 promotes 中摘除 mianfeishi/assess/mrfl/activitycenter，即「我的」页四宫格（免费试/大众评审/领点金币/活动中心）。
 // - getmytabelementsv2.bin（JSON 载荷）：从 list 摘除「笔记达人中心」元素并清空 noteList，即「我的」页笔记达人中心整节。
@@ -261,6 +264,55 @@ function isOpIconSection(objNode, buf) {
   return false;
 }
 
+function bizTypeOf(objNode, buf) {
+  if (!objNode.fields) return null;
+  for (var i = 0; i < objNode.fields.length; i++) {
+    if (objNode.fields[i].hash === 0x44c3) return strOf(objNode.fields[i].value, buf);
+  }
+  return null;
+}
+function argBool(v) {
+  if (v === undefined || v === null) return false;
+  if (typeof v === 'boolean') return v;
+  if (typeof v === 'number') return v !== 0;
+  var t = String(v).toLowerCase();
+  return t === 'true' || t === '1' || t === 'yes' || t === 'on';
+}
+// 顶部频道隐藏开关，默认全关（保留现状）；数组形态顺序与插件 argument 列表一致
+var HIDE_TAB = {};
+(function parseTabArgs() {
+  var names = ['hide_tab_city', 'hide_tab_hottopic', 'hide_tab_nearby', 'hide_tab_follow'];
+  var biz = { hide_tab_city: 'home', hide_tab_hottopic: 'hottopic', hide_tab_nearby: 'nearby_2', hide_tab_follow: 'newfollow' };
+  if (typeof $argument === 'undefined' || $argument === null) return;
+  for (var i = 0; i < names.length; i++) {
+    var v = Array.isArray($argument) ? $argument[i] : $argument[names[i]];
+    if (argBool(v)) HIDE_TAB[biz[names[i]]] = 1;
+  }
+})();
+function filterSceneTabs(root, dp) {
+  var any = false;
+  for (var k in HIDE_TAB) { any = true; break; }
+  if (!any) return 0;
+  for (var i = 0; i < root.fields.length; i++) {
+    var f = root.fields[i];
+    if (f.hash !== 0x39b6 || f.value.type !== 0x41) continue;
+    var orig = f.value.children;
+    var kept = orig.filter(function (el) { return !HIDE_TAB[bizTypeOf(el, dp)]; });
+    if (kept.length === orig.length) return 0;
+    if (kept.length === 0 && orig.length > 0) {
+      // 兜底：空列表会被 App 判 invalid 丢弃整份响应，保留城市频道（无则第一项）
+      var fallback = orig[0];
+      for (var j = 0; j < orig.length; j++) {
+        if (bizTypeOf(orig[j], dp) === 'home') { fallback = orig[j]; break; }
+      }
+      kept = [fallback];
+    }
+    f.value.children = kept;
+    return orig.length - kept.length;
+  }
+  return 0;
+}
+
 var PROMOTE_DROP = { mianfeishi: 1, assess: 1, mrfl: 1, activitycenter: 1 };
 var NOTE_CENTER_TITLE = '笔记达人中心';
 function editJsonPayload(root, dp, mode) {
@@ -324,6 +376,7 @@ function editJsonPayload(root, dp, mode) {
         kept.push(fld);
       }
       if (removed) root.fields = kept;
+      if (url.indexOf('homeframe') !== -1) removed += filterSceneTabs(root, dp);
     }
     if (!removed) { $done({}); return; }
     var newDp = serialize(root);
