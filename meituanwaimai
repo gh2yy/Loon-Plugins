@@ -1,4 +1,4 @@
-#!name = 美团外卖精简 v6
+#!name = 美团外卖精简 v7
 #!desc = 独立版：只管外卖，不依赖美团精简、也不带点评规则。通道只拦外卖 Shark 域名（含此前漏掉的 shark-wm.meituan.com）+ Shark 接入 IP 202.90 段，HTTPDNS 放行（此前全拦打断食品详情，疑与 HTTPDNS 一并被拦有关，本版二分验证）。与大众点评精简可同开；美团精简请关掉。详情无网络立刻关掉回报。
 #!author = Muse
 #!date = 2026-12-14
@@ -6,6 +6,7 @@
 #!icon = https://raw.githubusercontent.com/luestr/IconResource/main/App_icon/120px/MeiTuan.png
 
 # 修改日志：
+# - 2026-12-14 Muse：v7。按用户提示对照她给的三份参考插件（ZenmoFeiShi MT.snippet、杏九 Meituan.plugin、niu93 精简版）：三份通道配方一致（Shark 域名+mquic+HTTPDNS 域名+33 条 IP），杏九版另加 QUIC 后缀拦截与接口强刷头；ZenmoFeiShi/niu93 的 IP 规则带 no-resolve（只拦直连 IP、不触发域名解析匹配），杏九版丢了 no-resolve。本版采纳：QUIC 改回 meituan/sankuai 后缀级（杏九写法）、IP 规则加 no-resolve（ZenmoFeiShi/niu93 写法）；唯一故意偏离参考配方的是 HTTPDNS 放行+只留 202.90 接入段，因为全套照搬已实测打断食品详情 H-152。
 # - 2026-12-14 Muse：v6 独立版。用户重开专线：外卖与点评两插件独立。删全部点评/美团主 App 域名规则与 HTTPDNS 拦截，补 shark-wm.meituan.com（抓包 HTTPDNS dm 实证此前漏拦），通道只留外卖 Shark 域名+mquic-wm+wmapi QUIC+202.90 接入 IP 段；脚本层离线模拟 capture533 四接口均可删目标模块（双卡/横幅/神券/红框/更多推荐），脚本升 ?v=6。待真机验证：精简是否生效、食品详情是否正常、点评同开是否互不影响。
 # - 2026-12-13 Muse：v5。用户实测只开美团精简 v1 详情也 H-152，杏九原版能开详情不可复现；v5 撤 33 条 IP 规则做二分，其余与 v4 一致。
 # - 2026-12-13 Muse：v1。定位依据 capture529 抓包（wmapi 全 200、响应明文 JSON）+ 外卖 8.88.0 IPA 字符串。
@@ -26,20 +27,20 @@
 DOMAIN,shark-wm.meituan.com,REJECT
 DOMAIN,shark-wm.sankuai.com,REJECT
 AND,((DOMAIN-SUFFIX,meituan.com),(DOMAIN-KEYWORD,mquic-wm)),REJECT
-AND,((DOMAIN-SUFFIX,wmapi.meituan.com),(PROTOCOL,QUIC)),REJECT
-AND,((DOMAIN,wmapi-mt.meituan.com),(PROTOCOL,QUIC)),REJECT
+AND,((DOMAIN-SUFFIX,meituan.com),(PROTOCOL,QUIC)),REJECT
+AND,((DOMAIN-SUFFIX,sankuai.com),(PROTOCOL,QUIC)),REJECT
 
 # Shark 接入 IP（202.90 段）；HTTPDNS 服务器 IP 本版放行，避免打断食品详情
-IP-CIDR,202.90.108.13/32,REJECT
-IP-CIDR,202.90.108.69/32,REJECT
-IP-CIDR,202.90.108.68/32,REJECT
-IP-CIDR,202.90.108.67/32,REJECT
-IP-CIDR,202.90.108.54/32,REJECT
-IP-CIDR,202.90.108.55/32,REJECT
-IP-CIDR,202.90.110.46/32,REJECT
-IP-CIDR,202.90.110.45/32,REJECT
-IP-CIDR,202.90.110.48/32,REJECT
-IP-CIDR,202.90.110.36/32,REJECT
+IP-CIDR,202.90.108.13/32,REJECT,no-resolve
+IP-CIDR,202.90.108.69/32,REJECT,no-resolve
+IP-CIDR,202.90.108.68/32,REJECT,no-resolve
+IP-CIDR,202.90.108.67/32,REJECT,no-resolve
+IP-CIDR,202.90.108.54/32,REJECT,no-resolve
+IP-CIDR,202.90.108.55/32,REJECT,no-resolve
+IP-CIDR,202.90.110.46/32,REJECT,no-resolve
+IP-CIDR,202.90.110.45/32,REJECT,no-resolve
+IP-CIDR,202.90.110.48/32,REJECT,no-resolve
+IP-CIDR,202.90.110.36/32,REJECT,no-resolve
 
 [Rewrite]
 # 强制刷新外卖 wmapi 四接口并降级为 gzip（破缓存）
@@ -54,10 +55,10 @@ hide_my_redbox = switch,true,tag=我的页去神券/收藏/钱包,desc=开启后
 hide_my_recommend = switch,true,tag=我的页去更多推荐,desc=开启后移除我的页「更多推荐」整段
 
 [Script]
-http-response ^https?:\/\/wmapi(?:-mt)?\.meituan\.com(?::443)?\/api\/v6\/home\/bottom\/tabs script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/MeituanWaimai-loon.js?v=6, requires-body=true, timeout=10, argument=[{hide_home_cards},{hide_shenquan_tab},{hide_my_redbox},{hide_my_recommend}], tag=外卖底栏去神券v6
-http-response ^https?:\/\/wmapi(?:-mt)?\.meituan\.com(?::443)?\/api\/v6\/home\/feeds\/rcmdboard script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/MeituanWaimai-loon.js?v=6, requires-body=true, timeout=10, argument=[{hide_home_cards},{hide_shenquan_tab},{hide_my_redbox},{hide_my_recommend}], tag=外卖首页去双卡v6
-http-response ^https?:\/\/wmapi(?:-mt)?\.meituan\.com(?::443)?\/api\/v6\/home\/feeds\/tabs script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/MeituanWaimai-loon.js?v=6, requires-body=true, timeout=10, argument=[{hide_home_cards},{hide_shenquan_tab},{hide_my_redbox},{hide_my_recommend}], tag=外卖首页去横幅v6
-http-response ^https?:\/\/wmapi(?:-mt)?\.meituan\.com(?::443)?\/api\/v10\/user\/functions\/list script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/MeituanWaimai-loon.js?v=6, requires-body=true, timeout=10, argument=[{hide_home_cards},{hide_shenquan_tab},{hide_my_redbox},{hide_my_recommend}], tag=外卖我的页精简v6
+http-response ^https?:\/\/wmapi(?:-mt)?\.meituan\.com(?::443)?\/api\/v6\/home\/bottom\/tabs script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/MeituanWaimai-loon.js?v=7, requires-body=true, timeout=10, argument=[{hide_home_cards},{hide_shenquan_tab},{hide_my_redbox},{hide_my_recommend}], tag=外卖底栏去神券v6
+http-response ^https?:\/\/wmapi(?:-mt)?\.meituan\.com(?::443)?\/api\/v6\/home\/feeds\/rcmdboard script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/MeituanWaimai-loon.js?v=7, requires-body=true, timeout=10, argument=[{hide_home_cards},{hide_shenquan_tab},{hide_my_redbox},{hide_my_recommend}], tag=外卖首页去双卡v6
+http-response ^https?:\/\/wmapi(?:-mt)?\.meituan\.com(?::443)?\/api\/v6\/home\/feeds\/tabs script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/MeituanWaimai-loon.js?v=7, requires-body=true, timeout=10, argument=[{hide_home_cards},{hide_shenquan_tab},{hide_my_redbox},{hide_my_recommend}], tag=外卖首页去横幅v6
+http-response ^https?:\/\/wmapi(?:-mt)?\.meituan\.com(?::443)?\/api\/v10\/user\/functions\/list script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/MeituanWaimai-loon.js?v=7, requires-body=true, timeout=10, argument=[{hide_home_cards},{hide_shenquan_tab},{hide_my_redbox},{hide_my_recommend}], tag=外卖我的页精简v6
 
 [Mitm]
 hostname = wmapi.meituan.com, wmapi-mt.meituan.com

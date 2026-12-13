@@ -1,4 +1,4 @@
-// 美团外卖精简 v6（Muse，2026-12-13）
+// 美团外卖精简 v7（Muse，2026-12-13）
 // 改 wmapi 直连接口响应；独立版通道规则在插件 Rule 段，可与大众点评精简同开、勿与美团精简同开。
 // 开关经 Loon [Argument] 传入 $argument；解析失败或开关关时原样放行。
 (function () {
@@ -11,7 +11,7 @@
   }
   function on(name) { return cfg[name] !== false; }
   var url = ($request && $request.url) || '';
-  try { console.log('[MeituanWaimai v6] hit ' + url.split('?')[0]); } catch (e) {}
+  try { console.log('[MeituanWaimai v7] hit ' + url.split('?')[0]); } catch (e) {}
   var body = $response && $response.body;
   if (!body) { $done({}); return; }
   var obj;
@@ -27,17 +27,17 @@
     return out;
   }
 
-  if (url.indexOf('/api/v6/home/bottom/tabs') !== -1) {
+  if (url.indexOf('/api/v7/home/bottom/tabs') !== -1) {
     // 底部 tab 神券 id=9（抓包 capture529 实证 dynamic_tab_list 下发）
     if (on('hide_shenquan_tab') && Array.isArray(data.dynamic_tab_list)) {
       var before = data.dynamic_tab_list.length;
       data.dynamic_tab_list = data.dynamic_tab_list.filter(function (t) { return !t || (t.id !== 9 && t.name !== '神券'); });
       if (data.dynamic_tab_list.length !== before) changed = true;
     }
-  } else if (url.indexOf('/api/v6/home/feeds/rcmdboard') !== -1) {
+  } else if (url.indexOf('/api/v7/home/feeds/rcmdboard') !== -1) {
     // 金刚区下方拼好饭精选/神抢手双卡 = rcmd_horizontal_double_windows 楼层
     if (on('hide_home_cards')) data.module_list = dropModules(data.module_list, ['rcmd_horizontal_double_windows']);
-  } else if (url.indexOf('/api/v6/home/feeds/tabs') !== -1) {
+  } else if (url.indexOf('/api/v7/home/feeds/tabs') !== -1) {
     // 商家流中运营横幅（品质周末天天半价）= marketing_banner_module；附近商家 poi 卡保留
     if (on('hide_home_cards')) data.module_list = dropModules(data.module_list, ['marketing_banner_module']);
   } else if (url.indexOf('/api/v10/user/functions/list') !== -1) {

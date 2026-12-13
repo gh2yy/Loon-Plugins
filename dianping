@@ -1,10 +1,11 @@
-#!name = 大众点评精简 v1
-#!desc = 搜索页「搜索发现」「点评热点」改为回送合法空响应（内容不显示、且不触发 reject 的失败重试，搜索历史不再被拖慢），拦截开屏配置阻断开屏素材预下载，改写首页数据去掉右上角签到/金币入口与金刚区下方「点评榜单/免费试」运营位，改写「我的」页数据去掉笔记达人中心整节、免费试/大众评审/领点金币/活动中心四宫格与「发布第一篇笔记」引导，并改写 halo 配置去掉「我的」页底部「我的收藏/最近浏览」整段；首页信息流（上海频道金刚区下方瀑布流）以单张占位卡响应替换（可在参数里关「去首页信息流」），信息流主体不再显示，只剩约 1pt 高白色细条与「到底」页脚（已实测确认）；顶部频道（城市频道如上海/热点/附近/关注）可在参数里逐个开关隐藏，默认全保留，四个全开时自动保留城市频道避免空列表被 App 判无效。注意：已缓存的开屏素材与页面配置不会被本插件清除，启用后冷启一两次待缓存刷新即生效；开屏素材存量顽固时可删装点评一次清掉。独立版 v1：自带点评 Shark 通道拦截（shark-dp/shark.dianping/mquic-dp/202.90 接入 IP），不再依赖美团插件逼 mapi 直连；HTTPDNS 放行以免打断外卖详情，可与美团外卖精简同开，美团精简请关掉。
+#!name = 大众点评精简 v2
+#!desc = 搜索页「搜索发现」「点评热点」改为回送合法空响应（内容不显示、且不触发 reject 的失败重试，搜索历史不再被拖慢），拦截开屏配置阻断开屏素材预下载，改写首页数据去掉右上角签到/金币入口与金刚区下方「点评榜单/免费试」运营位，改写「我的」页数据去掉笔记达人中心整节、免费试/大众评审/领点金币/活动中心四宫格与「发布第一篇笔记」引导，并改写 halo 配置去掉「我的」页底部「我的收藏/最近浏览」整段；首页信息流（上海频道金刚区下方瀑布流）以单张占位卡响应替换（可在参数里关「去首页信息流」），信息流主体不再显示，只剩约 1pt 高白色细条与「到底」页脚（已实测确认）；顶部频道（城市频道如上海/热点/附近/关注）可在参数里逐个开关隐藏，默认全保留，四个全开时自动保留城市频道避免空列表被 App 判无效。注意：已缓存的开屏素材与页面配置不会被本插件清除，启用后冷启一两次待缓存刷新即生效；开屏素材存量顽固时可删装点评一次清掉。独立版 v2：自带点评 Shark 通道拦截（shark-dp/shark.dianping/mquic-dp/202.90 接入 IP），不再依赖美团插件逼 mapi 直连；HTTPDNS 放行以免打断外卖详情，可与美团外卖精简同开，美团精简请关掉。
 #!author = Muse & 杏九
 #!date = 2026-12-14
 #!tag = 大众点评,搜索,开屏广告,签到入口,首页运营位,我的页,首页信息流,顶部频道
 
 # 修改日志：
+# - 2026-12-14 Muse：v2。对照用户给的三份参考美团插件，IP 规则补 no-resolve（ZenmoFeiShi/niu93 原写法，只拦直连 IP、不触发域名解析匹配）；其余与 v1 一致。
 # - 2026-12-14 Muse：v1 独立版。用户重开专线并指出关掉美团插件点评精简即失效——依赖定案：精简脚本本身无通道能力，靠美团插件拦 Shark/HTTPDNS/IP 逼 mapi.dianping.com 直连才命中；域名层单独拦已实测无效（美团精简 v2 撤 IP 后点评+外卖精简全失），故本版自带点评 Shark 域名+mquic-dp+QUIC+202.90 接入 IP 段，HTTPDNS 服务器放行（全套 33 条 IP 曾打断外卖食品详情，本版二分只留接入段）。原精简脚本与开关原样不动。待真机验证：关美团精简、只开本插件+外卖精简，点评精简是否仍在、外卖详情是否正常。
 # - 2026-11-09 Muse：按 杏九 提供的原文转成 Loon 在线插件格式，作者标注 杏九；[Rewrite] 两条与 [Mitm] 一条逐字保留，未增删、未改动，待用户实测。
 # - 2026-11-13 Muse：新增五项（均非 杏九 原规则）。①开屏：据 11.74.2 二进制分析，开屏配置仅 loadsplashconfig.bin 一个入口，素材经其预下载到本地后、冷/热启只读缓存展示，故 reject 该配置即可断新素材；抓包实证该接口 14 次响应均为 32B 空列表。②首页签到/金币入口（右上角「得金币」/签到圆标）：11.75.2 冷启抓包定案，入口由 dphomepage/homeframe.bin 根部的秒杀权益对象（picasso=pexus-seckill-benefits，含入口图与跳转）下发，脚本 dianping-home.js 在本地解密后摘除该对象再加密回送；已用 11.74.2 与 11.75.2 两份真实样本全链路验证，用户已实测确认去掉。③金刚区下方「点评榜单/免费试」两卡：同份抓包定案，为 dphomepage/indexmodules.bin 运营位数组里的 HomeOperationIconSectionNew 组件（内含 RankingIconContent 与 FreeMealIconContent 两项），同一脚本按 URL 分流摘除该组件、金刚区 25 图标不动；已全链路验证，用户已实测确认去掉。④「我的」页四宫格（免费试/大众评审/领点金币/活动中心）：「我的」页专项抓包定案，四项为 mytabfeedpromotev2.bin 的 JSON 载荷 promotes 数组（promoteId 依次 mianfeishi/assess/mrfl/activitycenter），同一脚本按 promoteId 摘除四项。⑤「我的」页笔记达人中心整节：同份抓包定案，节标题元素与四子项（发笔记/0元探店/点星/真探官）分别位于 getmytabelementsv2.bin 的 JSON 载荷 list 与 noteList，同一脚本摘除该元素并清空 noteList，simpleList 与其余 20 个功能入口不动。④⑤均已用真实样本全链路验证（JS 输出与 Python 改写语义一致、解析通过），待用户实测。脚本地址统一 ?v=3。
@@ -21,16 +22,16 @@ AND,((DOMAIN-SUFFIX,meituan.com),(DOMAIN-KEYWORD,mquic-dp)),REJECT
 AND,((DOMAIN-SUFFIX,dianping.com),(PROTOCOL,QUIC)),REJECT
 
 # Shark 接入 IP（202.90 段）；HTTPDNS 服务器 IP 放行，避免打断外卖食品详情
-IP-CIDR,202.90.108.13/32,REJECT
-IP-CIDR,202.90.108.69/32,REJECT
-IP-CIDR,202.90.108.68/32,REJECT
-IP-CIDR,202.90.108.67/32,REJECT
-IP-CIDR,202.90.108.54/32,REJECT
-IP-CIDR,202.90.108.55/32,REJECT
-IP-CIDR,202.90.110.46/32,REJECT
-IP-CIDR,202.90.110.45/32,REJECT
-IP-CIDR,202.90.110.48/32,REJECT
-IP-CIDR,202.90.110.36/32,REJECT
+IP-CIDR,202.90.108.13/32,REJECT,no-resolve
+IP-CIDR,202.90.108.69/32,REJECT,no-resolve
+IP-CIDR,202.90.108.68/32,REJECT,no-resolve
+IP-CIDR,202.90.108.67/32,REJECT,no-resolve
+IP-CIDR,202.90.108.54/32,REJECT,no-resolve
+IP-CIDR,202.90.108.55/32,REJECT,no-resolve
+IP-CIDR,202.90.110.46/32,REJECT,no-resolve
+IP-CIDR,202.90.110.45/32,REJECT,no-resolve
+IP-CIDR,202.90.110.48/32,REJECT,no-resolve
+IP-CIDR,202.90.110.36/32,REJECT,no-resolve
 
 [Argument]
 home_hide_feed = switch,true,tag=去首页信息流,desc=开启后首页上海频道金刚区下方信息流只剩一张占位卡与到底页脚；关掉则恢复原信息流
