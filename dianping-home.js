@@ -254,7 +254,7 @@ function isSidebarComponent(objNode, buf) {
   if (!objNode.fields) return false;
   for (var i = 0; i < objNode.fields.length; i++) {
     var s = strOf(objNode.fields[i].value, buf);
-    if (s && s.indexOf('SideBar') !== -1) return true;
+    if (s && (s.indexOf('SideBar') !== -1 || s.indexOf('PeanutOpSection') !== -1)) return true;
   }
   return false;
 }
