@@ -7,8 +7,8 @@
 // - dphomepage/indexmodules.bin：从运营位数组中摘除 HomeOperationIconSectionNew 组件，即金刚区下方「点评榜单 / 免费试」两张卡；
 //   并按 [Argument] 开关过滤金刚区功能入口（根字段 0xc149 内 0x9558 数组，按标题字段 0x7ab8 识别），
 //   默认只开美食/休闲玩乐/电影演出/全部服务，其余默认关；名单外的新入口默认隐藏，全关时兜底保留全部服务。
-// - mytabfeedpromotev2.bin（JSON 载荷）：从 promotes 中摘除 mianfeishi/assess/mrfl/activitycenter，即「我的」页四宫格（免费试/大众评审/领点金币/活动中心）。
-// - getmytabelementsv2.bin（JSON 载荷）：从 list 摘除「笔记达人中心」元素并清空 noteList，即「我的」页笔记达人中心整节。
+// - mytabfeedpromote(v2).bin（JSON 载荷）：从 promotes 中摘除 mianfeishi/assess/mrfl/activitycenter，即「我的」页四宫格（免费试/大众评审/领点金币/活动中心）。
+// - getmytabelements(v2).bin（JSON 载荷，v1/v2 都钩：2026-12-14 重装后抓包实证 App 同时请求 v1 且笔记达人中心由 v1 渲染）：从 list 摘除「笔记达人中心」元素并清空 noteList，即「我的」页笔记达人中心整节。
 // 无目标对象或任一步异常时原样放行。
 // 验证：2026-11-13 以 11.74.2 与 11.75.2 真实抓包样本全链路验证（删除后可重解析、其余字段逐字节不变）。
 var DP_KEY = [0x44,0x37,0x43,0x36,0x46,0x37,0x31,0x41,0x31,0x32,0x31,0x35,0x33,0x45,0x45,0x35];
@@ -419,9 +419,9 @@ function editJsonPayload(root, dp, mode) {
     var root = parseValue(dp, st);
     var removed = 0;
     var url = ($request && $request.url) || '';
-    if (root.fields && url.indexOf('mytabfeedpromotev2') !== -1) {
+    if (root.fields && url.indexOf('mytabfeedpromote') !== -1) {
       removed = editJsonPayload(root, dp, 'promote');
-    } else if (root.fields && url.indexOf('getmytabelementsv2') !== -1) {
+    } else if (root.fields && url.indexOf('getmytabelements') !== -1) {
       removed = editJsonPayload(root, dp, 'mytab');
     } else if (root.fields && url.indexOf('indexmodules') !== -1) {
       for (var ai = 0; ai < root.fields.length; ai++) {
