@@ -1,10 +1,11 @@
-#!name = 大众点评精简 v3
+#!name = 大众点评精简 v4
 #!desc = 搜索页「搜索发现」「点评热点」改为回送合法空响应（内容不显示、且不触发 reject 的失败重试，搜索历史不再被拖慢），拦截开屏配置阻断开屏素材预下载，改写首页数据去掉右上角签到/金币入口与金刚区下方「点评榜单/免费试」运营位，改写「我的」页数据去掉笔记达人中心整节、免费试/大众评审/领点金币/活动中心四宫格与「发布第一篇笔记」引导，并改写 halo 配置去掉「我的」页底部「我的收藏/最近浏览」整段；首页信息流（上海频道金刚区下方瀑布流）以单张占位卡响应替换（可在参数里关「去首页信息流」），信息流主体不再显示，只剩约 1pt 高白色细条与「到底」页脚（已实测确认）；顶部频道（城市频道如上海/热点/附近/关注）可在参数里逐个开关隐藏，默认全保留，四个全开时自动保留城市频道避免空列表被 App 判无效。注意：已缓存的开屏素材与页面配置不会被本插件清除，启用后冷启一两次待缓存刷新即生效；开屏素材存量顽固时可删装点评一次清掉。
 #!author = Muse & 杏九
 #!date = 2026-12-14
 #!tag = 大众点评,搜索,开屏广告,签到入口,首页运营位,我的页,首页信息流,顶部频道
 
 # 修改日志：
+# - 2026-12-14 Muse：v4。去右下角小熊猫「免费领」侧边栏浮窗：抓包 546 定案下发点为 dphomepage/operationcomponents.bin 根字段数组中的 HomePageSideBarSection 组件（标题「抢地盘12.14侧边栏」），新增规则钩该接口、脚本删含 SideBar 的组件，开关 hide_sidebar_float 默认开，脚本 ?v=10。本地以 546 真实响应验证组件删净。待真机复测首页与详情页。
 # - 2026-12-14 Muse：v3。抓包 545 定案我的页脚本真机未执行：金刚区开关版在 parseTabArgs 里新增 Array.isArray($argument) 判断，但我的页两条规则无 argument、$argument 未声明，引用即抛 ReferenceError，脚本在 main 前死掉（本地测试把 $argument 定义为 undefined 故未暴露）；带 argument 的 homeframe/indexmodules 规则不受影响，与真机现象吻合。修复为先 typeof 判断，脚本 ?v=9。本地以删除 $argument 全局的方式复测我的页 v1/v2 响应改写正常。
 # - 2026-12-14 Muse：v2。重装后我的页笔记达人中心/四宫格仍在，云端抓包 544 定案：App 同时请求 getmytabelements.bin（v1）与 v2，v1 载荷含笔记达人中心+noteList+hitCheckInRefactorExp=true 且页面由 v1 渲染，原规则只钩 v2 故失效；mytabfeedpromote 同理 v1/v2 都在请求。两条规则改为 (?:v2)? 可选、脚本分支改子串匹配覆盖 v1，脚本 ?v=8。本地以 544 真实 v1 响应验证改写生效。待真机复测。
 # - 2026-12-14 Muse：新增⑫金刚区功能入口开关。定案：入口在 indexmodules.bin 根字段 0xc149 内 0x9558 数组（样本 25 项），标题字段 0x7ab8，按标题识别过滤；共 27 个开关（现行 25 项+员工餐/丽人美发两个轮换项），默认只开美食/休闲玩乐/电影演出/全部服务，其余默认关，名单外新入口默认隐藏，全关兜底保留全部服务。dianping-home.js 升 ?v=6，indexmodules 规则挂 27 个开关 argument。离线验证：capture10 真实 indexmodules 样本默认开关过滤后剩美食/休闲玩乐/电影演出/全部服务 4 项且可重解析，运营位摘除不受影响。真机实测四项已过滤但客户端按旧 5列x2行布局重复填充（多出一个电影演出与休闲玩乐），脚本 ?v=7 同步改布局字段 0x8796（列数=min(5,保留数)、行数保留≤5 时为 1），待复测。
@@ -48,6 +49,7 @@ show_zizhi = switch,false,tag=金刚区-资质规则,desc=开启后首页金刚�
 show_all = switch,true,tag=金刚区-全部服务,desc=开启后首页金刚区显示「全部服务」入口；默认开
 show_yuangongcan = switch,false,tag=金刚区-员工餐,desc=开启后首页金刚区显示「员工餐」入口；默认关
 show_liren = switch,false,tag=金刚区-丽人美发,desc=开启后首页金刚区显示「丽人美发」入口；默认关
+hide_sidebar_float = switch,true,tag=去侧边栏小浮窗,desc=开启后去掉首页/详情页右下角小熊猫「免费领」等侧边栏运营浮窗（operationcomponents 的 SideBar 组件）；默认开
 
 [Rewrite]
 # 开屏广告配置（预下载入口，http/https 均拦）
@@ -55,13 +57,15 @@ request if ${url} ~= /^https?:\/\/mapi\.dianping\.com\/mapi\/operating\/loadspla
 
 [Script]
 # 首页右上角签到/金币入口（homeframe 根部秒杀权益对象）
-http-response ^https?:\/\/mapi\.dianping\.com\/mapi\/dphomepage\/homeframe\.bin script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/dianping-home.js?v=9, requires-body=true, binary-body-mode=true, argument=[{hide_tab_city},{hide_tab_hottopic},{hide_tab_nearby},{hide_tab_follow}], tag=点评-去首页签到入口与顶部频道开关
+http-response ^https?:\/\/mapi\.dianping\.com\/mapi\/dphomepage\/homeframe\.bin script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/dianping-home.js?v=10, requires-body=true, binary-body-mode=true, argument=[{hide_tab_city},{hide_tab_hottopic},{hide_tab_nearby},{hide_tab_follow}], tag=点评-去首页签到入口与顶部频道开关
 # 金刚区下方「点评榜单/免费试」运营位（indexmodules 运营位数组）
-http-response ^https?:\/\/mapi\.dianping\.com\/mapi\/dphomepage\/indexmodules\.bin script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/dianping-home.js?v=9, requires-body=true, binary-body-mode=true, argument=[{show_meishi},{show_xiuxian},{show_jiudian},{show_jingdian},{show_waimai},{show_yiliao},{show_tejia},{show_shangchang},{show_yangche},{show_dianying},{show_shenghuo},{show_shangou},{show_xiaoxiang},{show_kanbing},{show_lifa},{show_anmo},{show_xiyu},{show_ktv},{show_yimei},{show_jiuba},{show_jianshen},{show_qinzi},{show_spa},{show_zizhi},{show_all},{show_yuangongcan},{show_liren}], tag=点评-去点评榜单免费试与金刚区开关
+http-response ^https?:\/\/mapi\.dianping\.com\/mapi\/dphomepage\/indexmodules\.bin script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/dianping-home.js?v=10, requires-body=true, binary-body-mode=true, argument=[{show_meishi},{show_xiuxian},{show_jiudian},{show_jingdian},{show_waimai},{show_yiliao},{show_tejia},{show_shangchang},{show_yangche},{show_dianying},{show_shenghuo},{show_shangou},{show_xiaoxiang},{show_kanbing},{show_lifa},{show_anmo},{show_xiyu},{show_ktv},{show_yimei},{show_jiuba},{show_jianshen},{show_qinzi},{show_spa},{show_zizhi},{show_all},{show_yuangongcan},{show_liren}], tag=点评-去点评榜单免费试与金刚区开关
+# 首页/详情页侧边栏小浮窗（operationcomponents 的 HomePageSideBarSection 组件，2026-12-14 抓包 546 定案）
+http-response ^https?:\/\/mapi\.dianping\.com\/mapi\/dphomepage\/operationcomponents\.bin script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/dianping-home.js?v=10, requires-body=true, binary-body-mode=true, argument=[{hide_sidebar_float}], tag=点评-去侧边栏小浮窗
 # 「我的」页四宫格（mytabfeedpromotev2 的 promotes 数组四项）
-http-response ^https?:\/\/mapi\.dianping\.com\/mapi\/mytabfeedpromote(?:v2)?\.bin script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/dianping-home.js?v=9, requires-body=true, binary-body-mode=true, tag=点评-去我的页四宫格
+http-response ^https?:\/\/mapi\.dianping\.com\/mapi\/mytabfeedpromote(?:v2)?\.bin script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/dianping-home.js?v=10, requires-body=true, binary-body-mode=true, tag=点评-去我的页四宫格
 # 「我的」页笔记达人中心整节（getmytabelementsv2 的 list 元素 + noteList）
-http-response ^https?:\/\/mapi\.dianping\.com\/mapi\/getmytabelements(?:v2)?\.bin script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/dianping-home.js?v=9, requires-body=true, binary-body-mode=true, tag=点评-去笔记达人中心
+http-response ^https?:\/\/mapi\.dianping\.com\/mapi\/getmytabelements(?:v2)?\.bin script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/dianping-home.js?v=10, requires-body=true, binary-body-mode=true, tag=点评-去笔记达人中心
 # 「我的」页底部「我的收藏/最近浏览」整段（halo 键 my_favor_history）
 http-response ^https?:\/\/mapi\.dianping\.com\/mapi\/halo\/halo\.newparam script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/dianping-halo.js?v=5, requires-body=true, tag=点评-去收藏浏览区
 # 搜索落地页数据（hotsuggest：点评热点/推荐词条）——回合法空响应替代 reject，避免失败重试拖慢历史渲染

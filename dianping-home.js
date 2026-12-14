@@ -250,6 +250,14 @@ function strOf(node, buf) {
   for (var j = 0; j < node.dataLen; j++) s += String.fromCharCode(buf[node.dataStart + j]);
   return s;
 }
+function isSidebarComponent(objNode, buf) {
+  if (!objNode.fields) return false;
+  for (var i = 0; i < objNode.fields.length; i++) {
+    var s = strOf(objNode.fields[i].value, buf);
+    if (s && s.indexOf('SideBar') !== -1) return true;
+  }
+  return false;
+}
 function isSeckillEntry(objNode, buf) {
   if (!objNode.fields) return false;
   for (var i = 0; i < objNode.fields.length; i++) {
@@ -423,6 +431,20 @@ function editJsonPayload(root, dp, mode) {
       removed = editJsonPayload(root, dp, 'promote');
     } else if (root.fields && url.indexOf('getmytabelements') !== -1) {
       removed = editJsonPayload(root, dp, 'mytab');
+    } else if (root.fields && url.indexOf('operationcomponents') !== -1) {
+      var hideFloat = true;
+      if (typeof $argument !== 'undefined' && Array.isArray($argument) && $argument.length) hideFloat = argBool($argument[0]);
+      else if (typeof $argument !== 'undefined' && $argument && $argument.hide_sidebar_float !== undefined) hideFloat = argBool($argument.hide_sidebar_float);
+      if (hideFloat) {
+        for (var oi = 0; oi < root.fields.length; oi++) {
+          var of = root.fields[oi];
+          if (of.value.type === 0x41) {
+            var ob = of.value.children.length;
+            of.value.children = of.value.children.filter(function (el) { return !isSidebarComponent(el, dp); });
+            removed += ob - of.value.children.length;
+          }
+        }
+      }
     } else if (root.fields && url.indexOf('indexmodules') !== -1) {
       for (var ai = 0; ai < root.fields.length; ai++) {
         var af = root.fields[ai];
