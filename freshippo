@@ -1,11 +1,11 @@
-#!name = 盒马去广告 v7
+#!name = 盒马去广告 v8
 #!desc = 按盒马 8.14.0 IPA 接口普查重构：大小写不敏感钩子、sceneType/bizCode 过滤、按页面分开关；2026-12-14
 #!author = 杏九（原版思路）；Muse（8.14.0 适配设计）
 #!tag = 去广告
 #!icon = https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/62/87/c5/6287c516-8cb9-0605-796c-f33f1fb8acaf/AppIcon-0-1x_U007emarketing-0-8-0-sRGB-85-220-0.png/512x512bb.jpg
 #!loon_version = 3.5.3(1014)
 
-# v7 诊断版（全局拦 QUIC 验证主数据通道，勿长期开）；按盒马 8.14.0 IPA 接口普查重构：钩子大小写不敏感、容忍 :443，sceneType/bizCode 过滤。
+# v8 撤全局 QUIC 诊断（v7 实测主数据仍不进 MITM）；按盒马 8.14.0 IPA 接口普查重构：钩子大小写不敏感、容忍 :443，sceneType/bizCode 过滤。
 # 只开这一份，勿与杏九原版同开（同钩相同接口会互相覆盖）。更新后清盒马缓存、冷启刷新验证；
 # 诊断日志默认开，日志里看每个接口是否命中、删了几条，定版后可在参数里关。
 
@@ -22,22 +22,17 @@ search_slim = switch,true,tag=搜索页精简
 noshop_banner = switch,true,tag=去无店 banner
 diag_log = switch,true,tag=诊断日志（定版后关）
 
-[Rule]
-# 诊断：主数据疑似走 QUIC 绕过 MITM，全局拦截逼回落 TCP；验证完即撤
-PROTOCOL,QUIC,REJECT
-AND,((PROTOCOL,UDP),(DST-PORT,443)),REJECT
-
 [Rewrite]
 ^https?:\/\/acs-m\.freshippo\.com(:443)?\/ header-replace Accept-Encoding gzip
 ^https?:\/\/acs-m\.freshippo\.com(:443)?\/ header-del available-dictionary Available-Dictionary x-zstd X-Zstd
 
 [Script]
-http-response ^https:\/\/acs-m\.freshippo\.com(:443)?\/gw\/mtop\.wdk\.render\.[Qq]uery[Ss]ingle[Pp]age\/ script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Freshippo-loon.js?v=7, requires-body=true, binary-body-mode=false, timeout=15, argument=[{splash},{diag_log}], tag=盒马开屏
-http-response ^https:\/\/acs-m\.freshippo\.com(:443)?\/gw\/mtop\.wdk\.render\.([Qq]uery[Ii]ndex[Pp]age|[Qq]uery[Ii]ndex[Tt]ab[Pp]age|[Qq]uery[Cc]hannel[Pp]age|[Qq]uery[Mm]y[Pp]age)\/ script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Freshippo-loon.js?v=7, requires-body=true, binary-body-mode=false, timeout=15, argument=[{home_ad},{home_banner},{home_circle},{home_newpeople},{home_member},{diag_log}], tag=盒马首页
-http-response ^https:\/\/acs-m\.freshippo\.com(:443)?\/gw\/mtop\.wdk\.render\.([Qq]uery[Tt]ab[Ff]eed[Ss]tream|[Qq]uery[Cc]hannel[Ff]eed[Ss]tream)\/ script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Freshippo-loon.js?v=7, requires-body=true, binary-body-mode=false, timeout=15, argument=[{home_ad},{feed_ad},{cart_mine_feed},{diag_log}], tag=盒马瀑布流
-http-response ^https:\/\/acs-m\.freshippo\.com(:443)?\/gw\/mtop\.wdk\.render\.[Qq]uery[Ss]earch[Pp]age\/ script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Freshippo-loon.js?v=7, requires-body=true, binary-body-mode=false, timeout=15, argument=[{search_slim},{diag_log}], tag=盒马搜索页
-http-response ^https:\/\/acs-m\.freshippo\.com(:443)?\/gw\/mtop\.wdk\.sg\.[Qq]uery[Ss]ingle[Ss]cene\/ script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Freshippo-loon.js?v=7, requires-body=true, binary-body-mode=false, timeout=15, argument=[{search_slim},{diag_log}], tag=盒马搜索底纹
-http-response ^https:\/\/acs-m\.freshippo\.com(:443)?\/gw\/mtop\.wdk\.render\.[Qq]uery[Nn]o[Ss]hop[Bb]anner\/ script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Freshippo-loon.js?v=7, requires-body=true, binary-body-mode=false, timeout=15, argument=[{noshop_banner},{diag_log}], tag=盒马无店banner
+http-response ^https:\/\/acs-m\.freshippo\.com(:443)?\/gw\/mtop\.wdk\.render\.[Qq]uery[Ss]ingle[Pp]age\/ script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Freshippo-loon.js?v=8, requires-body=true, binary-body-mode=false, timeout=15, argument=[{splash},{diag_log}], tag=盒马开屏
+http-response ^https:\/\/acs-m\.freshippo\.com(:443)?\/gw\/mtop\.wdk\.render\.([Qq]uery[Ii]ndex[Pp]age|[Qq]uery[Ii]ndex[Tt]ab[Pp]age|[Qq]uery[Cc]hannel[Pp]age|[Qq]uery[Mm]y[Pp]age)\/ script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Freshippo-loon.js?v=8, requires-body=true, binary-body-mode=false, timeout=15, argument=[{home_ad},{home_banner},{home_circle},{home_newpeople},{home_member},{diag_log}], tag=盒马首页
+http-response ^https:\/\/acs-m\.freshippo\.com(:443)?\/gw\/mtop\.wdk\.render\.([Qq]uery[Tt]ab[Ff]eed[Ss]tream|[Qq]uery[Cc]hannel[Ff]eed[Ss]tream)\/ script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Freshippo-loon.js?v=8, requires-body=true, binary-body-mode=false, timeout=15, argument=[{home_ad},{feed_ad},{cart_mine_feed},{diag_log}], tag=盒马瀑布流
+http-response ^https:\/\/acs-m\.freshippo\.com(:443)?\/gw\/mtop\.wdk\.render\.[Qq]uery[Ss]earch[Pp]age\/ script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Freshippo-loon.js?v=8, requires-body=true, binary-body-mode=false, timeout=15, argument=[{search_slim},{diag_log}], tag=盒马搜索页
+http-response ^https:\/\/acs-m\.freshippo\.com(:443)?\/gw\/mtop\.wdk\.sg\.[Qq]uery[Ss]ingle[Ss]cene\/ script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Freshippo-loon.js?v=8, requires-body=true, binary-body-mode=false, timeout=15, argument=[{search_slim},{diag_log}], tag=盒马搜索底纹
+http-response ^https:\/\/acs-m\.freshippo\.com(:443)?\/gw\/mtop\.wdk\.render\.[Qq]uery[Nn]o[Ss]hop[Bb]anner\/ script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Freshippo-loon.js?v=8, requires-body=true, binary-body-mode=false, timeout=15, argument=[{noshop_banner},{diag_log}], tag=盒马无店banner
 
 [MitM]
 hostname = acs-m.freshippo.com
