@@ -4,7 +4,9 @@
 //   并按 [Argument] 开关过滤顶部频道列表 sceneTabList（字段 0x39b6，按 bizType 识别：
 //   home=城市频道如上海、hottopic=热点、nearby_2=附近、newfollow=关注），开关默认关=保留；
 //   过滤后为空时兜底保留城市频道（无则保留第一项），因 App 把空 sceneTabList 判 invalid 并丢弃整份响应。
-// - dphomepage/indexmodules.bin：从运营位数组中摘除 HomeOperationIconSectionNew 组件，即金刚区下方「点评榜单 / 免费试」两张卡。
+// - dphomepage/indexmodules.bin：从运营位数组中摘除 HomeOperationIconSectionNew 组件，即金刚区下方「点评榜单 / 免费试」两张卡；
+//   并按 [Argument] 开关过滤金刚区功能入口（根字段 0xc149 内 0x9558 数组，按标题字段 0x7ab8 识别），
+//   默认只开美食/休闲玩乐/电影演出/全部服务，其余默认关；名单外的新入口默认隐藏，全关时兜底保留全部服务。
 // - mytabfeedpromotev2.bin（JSON 载荷）：从 promotes 中摘除 mianfeishi/assess/mrfl/activitycenter，即「我的」页四宫格（免费试/大众评审/领点金币/活动中心）。
 // - getmytabelementsv2.bin（JSON 载荷）：从 list 摘除「笔记达人中心」元素并清空 noteList，即「我的」页笔记达人中心整节。
 // 无目标对象或任一步异常时原样放行。
@@ -281,6 +283,8 @@ function argBool(v) {
 // 顶部频道隐藏开关，默认全关（保留现状）；数组形态顺序与插件 argument 列表一致
 var HIDE_TAB = {};
 (function parseTabArgs() {
+  var reqUrl = (typeof $request !== 'undefined' && $request && $request.url) || '';
+  if (Array.isArray($argument) && reqUrl.indexOf('homeframe') === -1) return;
   var names = ['hide_tab_city', 'hide_tab_hottopic', 'hide_tab_nearby', 'hide_tab_follow'];
   var biz = { hide_tab_city: 'home', hide_tab_hottopic: 'hottopic', hide_tab_nearby: 'nearby_2', hide_tab_follow: 'newfollow' };
   if (typeof $argument === 'undefined' || $argument === null) return;
@@ -309,6 +313,52 @@ function filterSceneTabs(root, dp) {
     }
     f.value.children = kept;
     return orig.length - kept.length;
+  }
+  return 0;
+}
+
+
+// 金刚区功能入口开关（indexmodules 规则 argument 数组顺序与插件一致）；默认只开四项
+var KING_ENTRIES = [["美食", "show_meishi", true], ["休闲玩乐", "show_xiuxian", true], ["酒店民宿", "show_jiudian", false], ["景点游玩", "show_jingdian", false], ["美团外卖", "show_waimai", false], ["医疗口腔", "show_yiliao", false], ["特价团", "show_tejia", false], ["商场购物", "show_shangchang", false], ["养车用车", "show_yangche", false], ["电影演出", "show_dianying", true], ["生活服务", "show_shenghuo", false], ["闪购", "show_shangou", false], ["小象超市", "show_xiaoxiang", false], ["看病买药", "show_kanbing", false], ["男士理发", "show_lifa", false], ["按摩足疗", "show_anmo", false], ["洗浴汗蒸", "show_xiyu", false], ["KTV", "show_ktv", false], ["医学美容", "show_yimei", false], ["酒吧", "show_jiuba", false], ["游泳健身", "show_jianshen", false], ["亲子乐园", "show_qinzi", false], ["美容SPA", "show_spa", false], ["资质规则", "show_zizhi", false], ["全部服务", "show_all", true], ["员工餐", "show_yuangongcan", false], ["丽人美发", "show_liren", false]];
+var KING_SHOW = {};
+(function parseKingArgs() {
+  KING_ENTRIES.forEach(function (e) { KING_SHOW[e[0]] = e[2]; });
+  if (typeof $argument === 'undefined' || $argument === null) return;
+  for (var i = 0; i < KING_ENTRIES.length; i++) {
+    var v = Array.isArray($argument) ? $argument[i] : $argument[KING_ENTRIES[i][1]];
+    if (v !== undefined && v !== null) KING_SHOW[KING_ENTRIES[i][0]] = argBool(v);
+  }
+})();
+function kingTitleOf(objNode, buf) {
+  if (!objNode.fields) return null;
+  for (var i = 0; i < objNode.fields.length; i++) {
+    var f = objNode.fields[i];
+    if (f.hash === 0x7ab8 && f.value.type === 0x42) {
+      return utf8Decode(buf.slice(f.value.dataStart, f.value.dataStart + f.value.dataLen));
+    }
+  }
+  return null;
+}
+function filterKingKong(root, dp) {
+  for (var i = 0; i < root.fields.length; i++) {
+    var f = root.fields[i];
+    if (f.hash !== 0xc149 || !f.value.fields) continue;
+    for (var j = 0; j < f.value.fields.length; j++) {
+      var af = f.value.fields[j];
+      if (af.hash !== 0x9558 || af.value.type !== 0x41) continue;
+      var orig = af.value.children;
+      var kept = orig.filter(function (el) { return !!KING_SHOW[kingTitleOf(el, dp)]; });
+      if (kept.length === orig.length) return 0;
+      if (kept.length === 0 && orig.length > 0) {
+        var fallback = orig[orig.length - 1];
+        for (var k = 0; k < orig.length; k++) {
+          if (kingTitleOf(orig[k], dp) === '全部服务') { fallback = orig[k]; break; }
+        }
+        kept = [fallback];
+      }
+      af.value.children = kept;
+      return orig.length - kept.length;
+    }
   }
   return 0;
 }
@@ -368,6 +418,7 @@ function editJsonPayload(root, dp, mode) {
           removed = before - af.value.children.length;
         }
       }
+      removed += filterKingKong(root, dp);
     } else if (root.fields) {
       var kept = [];
       for (var fi = 0; fi < root.fields.length; fi++) {
