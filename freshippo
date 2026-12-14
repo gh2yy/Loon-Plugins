@@ -1,40 +1,38 @@
-#!name = 盒马去广告 v4
-#!desc = 移除开屏广告、移除弹窗广告、精简首页、精简购物车页、精简我的页，支持自定义我的页；v4 同步杏九 2026-12-13 最新版（9 钩，含新版首页/新版瀑布流/无店 banner），2026-12-14
-#!author = 杏九（原版）；Muse（同步与版本标记）
+#!name = 盒马去广告 v5
+#!desc = 按盒马 8.14.0 IPA 接口普查重构：大小写不敏感钩子、sceneType/bizCode 过滤、按页面分开关；2026-12-14
+#!author = 杏九（原版思路）；Muse（8.14.0 适配设计）
 #!tag = 去广告
 #!icon = https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/62/87/c5/6287c516-8cb9-0605-796c-f33f1fb8acaf/AppIcon-0-1x_U007emarketing-0-8-0-sRGB-85-220-0.png/512x512bb.jpg
 #!loon_version = 3.5.3(1014)
 
-# 同步杏九 Freshippo 上游 2026-12-13 版（commit a0f9ce41）：9 个脚本钩子，
-# 新增 queryChannelPage（新版首页）、querychannelfeedstream（新版瀑布流）、
-# querynoshopbanner（无店 banner），及上游的 QUIC 规则与压缩头复写。
-# 本仓库仅加 v4 版本标记（标题与脚本 ?v=4 同步），脚本仍用杏九原版、逻辑未改；
-# v3 全局拦 QUIC 诊断规则已撤。未经真机实测：更新后清盒马缓存、冷启刷新验证。
-# 只开这一份，勿与杏九原版同开（同钩相同接口会互相覆盖）。
-
+# v5 按盒马 8.14.0 IPA 接口普查重构：钩子大小写不敏感、容忍 :443，sceneType/bizCode 过滤。
+# 只开这一份，勿与杏九原版同开（同钩相同接口会互相覆盖）。更新后清盒马缓存、冷启刷新验证；
+# 诊断日志默认开，日志里看每个接口是否命中、删了几条，定版后可在参数里关。
 
 [Argument]
-mine_hide_member_card = switch,true,tag=我的页隐藏「会员卡」,desc=默认移除我的页会员相关卡片，关闭后恢复显示
-mine_hide_toolbar = switch,true,tag=我的页隐藏「工具栏」,desc=默认移除客服小蜜/发票中心等，关闭后恢复显示
-
-[Rule]
-AND,((DOMAIN,acs-m.freshippo.com),(DEST-PORT,443),(NOT,((PROTOCOL,HTTPS)))),REJECT
-AND,((DOMAIN,acs-m.freshippo.com),(PROTOCOL,QUIC)),REJECT
+splash = switch,true,tag=去开屏广告
+home_ad = switch,true,tag=首页去广告/营销卡
+home_banner = switch,true,tag=首页去 banner
+home_circle = switch,true,tag=首页去三排圈
+home_newpeople = switch,true,tag=首页去新人模块
+home_member = switch,true,tag=首页去会员入口
+feed_ad = switch,true,tag=瀑布流去广告卡
+cart_mine_feed = switch,true,tag=购物车/我的页清推荐流
+search_slim = switch,true,tag=搜索页精简
+noshop_banner = switch,true,tag=去无店 banner
+diag_log = switch,true,tag=诊断日志（定版后关）
 
 [Rewrite]
-^https?:\/\/acs-m\.freshippo\.com\/ header-replace Accept-Encoding gzip
-^https?:\/\/acs-m\.freshippo\.com\/ header-del available-dictionary Available-Dictionary x-zstd X-Zstd
+^https?:\/\/acs-m\.freshippo\.com(:443)?\/ header-replace Accept-Encoding gzip
+^https?:\/\/acs-m\.freshippo\.com(:443)?\/ header-del available-dictionary Available-Dictionary x-zstd X-Zstd
 
 [Script]
-http-response ^https:\/\/acs-m\.freshippo\.com\/gw\/mtop\.wdk\.render\.querysinglepage\/ script-path=https://raw.githubusercontent.com/xingjiu29/Freshippo/main/Freeshippo.js?v=4, requires-body=true, binary-body-mode=false, timeout=15, tag=盒马开屏
-http-response ^https:\/\/acs-m\.freshippo\.com\/gw\/mtop\.wdk\.render\.queryindexpage\/ script-path=https://raw.githubusercontent.com/xingjiu29/Freshippo/main/Freeshippo.js?v=4, requires-body=true, binary-body-mode=false, timeout=15, argument=[{mine_hide_member_card},{mine_hide_toolbar}], tag=盒马首页
-http-response ^https:\/\/acs-m\.freshippo\.com\/gw\/mtop\.wdk\.render\.querysearchpage\/ script-path=https://raw.githubusercontent.com/xingjiu29/Freshippo/main/Freeshippo.js?v=4, requires-body=true, binary-body-mode=false, timeout=15, argument=[{mine_hide_member_card},{mine_hide_toolbar}], tag=盒马搜索页
-http-response ^https:\/\/acs-m\.freshippo\.com\/gw\/mtop\.wdk\.sg\.querysinglescene\/ script-path=https://raw.githubusercontent.com/xingjiu29/Freshippo/main/Freeshippo.js?v=4, requires-body=true, binary-body-mode=false, timeout=15, argument=[{mine_hide_member_card},{mine_hide_toolbar}], tag=盒马搜索底纹词
-http-response ^https:\/\/acs-m\.freshippo\.com\/gw\/mtop\.wdk\.render\.querymypage\/ script-path=https://raw.githubusercontent.com/xingjiu29/Freshippo/main/Freeshippo.js?v=4, requires-body=true, binary-body-mode=false, timeout=15, argument=[{mine_hide_member_card},{mine_hide_toolbar}], tag=盒马我的页
-http-response ^https:\/\/acs-m\.freshippo\.com\/gw\/mtop\.wdk\.render\.querytabfeedstream\/ script-path=https://raw.githubusercontent.com/xingjiu29/Freshippo/main/Freeshippo.js?v=4, requires-body=true, binary-body-mode=false, timeout=15, argument=[{mine_hide_member_card},{mine_hide_toolbar}], tag=盒马底部瀑布流
-http-response ^https:\/\/acs-m\.freshippo\.com\/gw\/mtop\.wdk\.render\.queryChannelPage\/ script-path=https://raw.githubusercontent.com/xingjiu29/Freshippo/main/Freeshippo.js?v=4, requires-body=true, binary-body-mode=false, timeout=15, argument=[{mine_hide_member_card},{mine_hide_toolbar}], tag=盒马新版首页
-http-response ^https:\/\/acs-m\.freshippo\.com\/gw\/mtop\.wdk\.render\.querychannelfeedstream\/ script-path=https://raw.githubusercontent.com/xingjiu29/Freshippo/main/Freeshippo.js?v=4, requires-body=true, binary-body-mode=false, timeout=15, argument=[{mine_hide_member_card},{mine_hide_toolbar}], tag=盒马新版瀑布流
-http-response ^https:\/\/acs-m\.freshippo\.com\/gw\/mtop\.wdk\.render\.querynoshopbanner\/ script-path=https://raw.githubusercontent.com/xingjiu29/Freshippo/main/Freeshippo.js?v=4, requires-body=true, binary-body-mode=false, timeout=15, tag=盒马无店banner
+http-response (?i)^https:\/\/acs-m\.freshippo\.com(:443)?\/gw\/mtop\.wdk\.render\.querysinglepage\/ script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Freshippo-loon.js?v=5, requires-body=true, binary-body-mode=false, timeout=15, argument=[{splash},{diag_log}], tag=盒马开屏
+http-response (?i)^https:\/\/acs-m\.freshippo\.com(:443)?\/gw\/mtop\.wdk\.render\.(queryindexpage|queryindextabpage|querychannelpage|querymypage)\/ script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Freshippo-loon.js?v=5, requires-body=true, binary-body-mode=false, timeout=15, argument=[{home_ad},{home_banner},{home_circle},{home_newpeople},{home_member},{diag_log}], tag=盒马首页
+http-response (?i)^https:\/\/acs-m\.freshippo\.com(:443)?\/gw\/mtop\.wdk\.render\.(querytabfeedstream|querychannelfeedstream)\/ script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Freshippo-loon.js?v=5, requires-body=true, binary-body-mode=false, timeout=15, argument=[{home_ad},{feed_ad},{cart_mine_feed},{diag_log}], tag=盒马瀑布流
+http-response (?i)^https:\/\/acs-m\.freshippo\.com(:443)?\/gw\/mtop\.wdk\.render\.querysearchpage\/ script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Freshippo-loon.js?v=5, requires-body=true, binary-body-mode=false, timeout=15, argument=[{search_slim},{diag_log}], tag=盒马搜索页
+http-response (?i)^https:\/\/acs-m\.freshippo\.com(:443)?\/gw\/mtop\.wdk\.sg\.querysinglescene\/ script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Freshippo-loon.js?v=5, requires-body=true, binary-body-mode=false, timeout=15, argument=[{search_slim},{diag_log}], tag=盒马搜索底纹
+http-response (?i)^https:\/\/acs-m\.freshippo\.com(:443)?\/gw\/mtop\.wdk\.render\.querynoshopbanner\/ script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Freshippo-loon.js?v=5, requires-body=true, binary-body-mode=false, timeout=15, argument=[{noshop_banner},{diag_log}], tag=盒马无店banner
 
 [MitM]
 hostname = acs-m.freshippo.com
