@@ -224,6 +224,7 @@ function utf8Encode(str) {
   return out;
 }
 function serialize(node) {
+  if (node.replRaw) return node.replRaw;
   if (node.type === 0x42 && node.repl) {
     var d = node.repl;
     return [0x42, (d.length >>> 24) & 0xff, (d.length >>> 16) & 0xff, (d.length >>> 8) & 0xff, d.length & 0xff].concat(d);
@@ -357,6 +358,19 @@ function filterKingKong(root, dp) {
         kept = [fallback];
       }
       af.value.children = kept;
+      // 同步布局配置（0x8796：列数 0x0dfe/0xe685、行数 0xbedf），否则客户端按 5列x2行
+      // 旧布局排版、把入口重复填充（2026-12-14 真机实测只剩 4 项时出现重复电影演出/休闲玩乐）
+      for (var m = 0; m < f.value.fields.length; m++) {
+        var lf = f.value.fields[m];
+        if (lf.hash !== 0x8796 || !lf.value.fields) continue;
+        var cols = Math.min(5, kept.length);
+        var rows = kept.length <= 5 ? 1 : 2;
+        lf.value.fields.forEach(function (x) {
+          if (x.value.type !== 0x49) return;
+          if (x.hash === 0x0dfe || x.hash === 0xe685) x.value.replRaw = [0x49, 0, 0, 0, cols];
+          else if (x.hash === 0xbedf) x.value.replRaw = [0x49, 0, 0, 0, rows];
+        });
+      }
       return orig.length - kept.length;
     }
   }
