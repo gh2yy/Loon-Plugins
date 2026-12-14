@@ -285,7 +285,7 @@ function argBool(v) {
 var HIDE_TAB = {};
 (function parseTabArgs() {
   var reqUrl = (typeof $request !== 'undefined' && $request && $request.url) || '';
-  if (Array.isArray($argument) && reqUrl.indexOf('homeframe') === -1) return;
+  if (typeof $argument !== 'undefined' && Array.isArray($argument) && reqUrl.indexOf('homeframe') === -1) return;
   var names = ['hide_tab_city', 'hide_tab_hottopic', 'hide_tab_nearby', 'hide_tab_follow'];
   var biz = { hide_tab_city: 'home', hide_tab_hottopic: 'hottopic', hide_tab_nearby: 'nearby_2', hide_tab_follow: 'newfollow' };
   if (typeof $argument === 'undefined' || $argument === null) return;
