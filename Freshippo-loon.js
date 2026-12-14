@@ -1,4 +1,4 @@
-// 盒马去广告 v6 脚本
+// 盒马去广告 v7 脚本
 // 基于盒马 8.14.0 IPA 接口普查 + 杏九原版思路：sceneType/bizCode 优先，标题兜底。
 var url = ($request.url || "").toLowerCase();
 var body = $response.body || "";
@@ -106,7 +106,7 @@ function filterScenes(scenes, surface) {
   // 删空保护：客户端可能把 0 scene 当错误，删空时保留原样
   if (kept.length === 0 && scenes.length > 0) {
     removed -= scenes.length;
-    if (OPT.diag) console.log("HEMA_V6 keep-all surface=" + surface + " scenes=" + scenes.length);
+    if (OPT.diag) console.log("HEMA_V7 keep-all surface=" + surface + " scenes=" + scenes.length);
     return scenes;
   }
   return kept;
@@ -163,7 +163,7 @@ if (surface === "splash" && OPT.splash) {
 }
 
 if (OPT.diag) {
-  console.log("HEMA_V6 surface=" + surface + " removed=" + removed +
+  console.log("HEMA_V7 surface=" + surface + " removed=" + removed +
     " scenes=[" + seen.slice(0, 40).join("|") + "]");
 }
 $done({ body: JSON.stringify(j) });
