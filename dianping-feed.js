@@ -1,82 +1,304 @@
-// 大众点评 - 去首页信息流（上海频道金刚区下方瀑布流，留 1 张占位卡）
-// indexfeeds.bin 响应不解原响应（gzip/zstd 来响应一律整体替换）：回预构造的
-// AES(gzip(dpobject)) 单占位卡响应，isEnd=true。空列表会被 App 当错误且不覆盖
-// 缓存，故必须留 1 条：styleId=27 普通卡剥净可见内容，图片宽高比 10000:1 把
-// 图片高估算压到约 1pt，标题/头像为空时总高只剩图片高。响应头 pragma-compress
-// 改 gzip、删 zstd-v，绕开 zstd 服务端字典。分页请求回同一响应。
-// 开关 home_hide_feed 默认开；关时原样放行。
-// 修改日志：
-// - 2026-12-13 新增：占位卡以 11.75.2 真实样本普通卡为模板构造，离线验证
-//   可重解析、gzip/AES 往返一致、diff 只落目标字段；残留形态与崩溃风险待真机实测。
-(function () {
-  'use strict';
-  function toBool(v, dflt) {
-    if (v === undefined || v === null) return dflt;
-    if (typeof v === 'boolean') return v;
-    if (typeof v === 'number') return v !== 0;
-    var s = String(v).toLowerCase();
-    if (s === 'true' || s === '1' || s === 'yes' || s === 'on') return true;
-    if (s === 'false' || s === '0' || s === 'no' || s === 'off') return false;
-    return dflt;
-  }
-  var enabled = true;
-  if (typeof $argument !== 'undefined' && $argument !== null) {
-    if (Array.isArray($argument)) enabled = toBool($argument[0], true);
-    else if (typeof $argument === 'object') enabled = toBool($argument.home_hide_feed, true);
-    else enabled = toBool($argument, true);
-  }
-  if (!enabled) { $done({}); return; }
+// 大众点评 - 去首页信息流广告卡（保留信息流本身）
+// guesslike/indexfeeds.bin：AES 解密 -> gunzip -> dpobject 删除广告条目 -> 重压加密回送。
+// 广告条目特征（2026-12-14 抓包 544/547/548 gzip 样本实证）：条目内含 JSON 串
+// {"launchid":...,"adshopid":...,"ad_request_id":...,"slotid":10007}，标题以「广告：」开头，
+// 点击直达商户/商场页；普通笔记条目无此串。判据只认 ad_request_id + launchid 同现。
+// zstd 响应脚本解不了，靠插件复写把请求头 pragma-compress 改为 gzip 并删 zstd-v 逼服务端回 gzip；
+// 若仍回 zstd（body 长度非 16 倍数或解密失败）原样放行，不破坏信息流。
+// 开关 home_hide_feed 默认开=去广告卡；关时原样放行。
 
-  var BODY_B64 =
-  'e7nflApdNgDjuSiEyu0/JpedI7bb9PBxbf1hlhnTAazDpq1knFijwl2VDGDlyRNKqysGu98uXeRTGvj+ac76qyWtINDTS8aq' +
-  '4h5lNPrzSs9Q0/fISeJjkDgHdBX9uJ58kWWhBazXiG4VLYV92BxKvZw0zk04J7gNSgq8xtYHI67mwRC8RsdwYSe8yVvfNTYw' +
-  'YZi1Epr3n/Tc36UhaIRqwZmkcEAN0zgXKl+o3YtUlGNk2QR9/0Pu8seJBgjQYwyIwLLzwT+EKOCnSaDBhoVb2wmMjFJVvUO0' +
-  'jB5xbmn2grGpSmkrDATkiAZ6ILi88mnWgtOA1nnYhD8NM1UaBeSD2rcH04IC3gP9SyZGzcXz4P6KSDldWR9yRMeNcTYKejwa' +
-  'G+gToRcU3Wnw9qACnibbVZqN/SFA9B/+GHnPQFgQf8GKtShOADZP0U2CLm6x3X3FPAUR/MxvRfNF0Lo9vP33GyXLZB3gUY3Z' +
-  'iN9aCvd6D+19FktHDkO+4e7f2bypBtmzjYLPSQI+0xzpiegjBk4GGez4ZOZekth1osF17ghDRe/kQDDoi1TxJeSaFThwlLjN' +
-  'CzpO3XFwosbBp//hVNEHbkegkTmPsU15cIrXJFG0DVmr6hZLCHwbjFWNvYshuN2wpnpqi1U0V8hHWBXz6xlZYyllQY94W0Cr' +
-  'VtLBiH0gEJDyVGfUFCPe7jLj/NgX4CNIl+TgLzjjl/4wV6yRY87KRvE60RA9wFpHmO7Nmsc+k3nG1uwMgsEmP8e0P+xBpCSL' +
-  'YVCi/9e6OnEmFvfGKAMX+G/Kt55QxhP5kJJ398Gl/+OMCxjosV+sHe1zAjQ+0WHUaR7wipH004LimA+YSvd7iZkmRrdC/syp' +
-  '/A5xnSAL5iJUDMNt7UQKtFiGjP/0Y9nNk9PKeeIV5jPIKxqvaaK35KcNLZY1RJK21nfpuc3ndYs9MR1rvigaJgiqAehWZOXf' +
-  'ZyBOgp6Dwn1bVmVlTBsKjBMEcADri+vJN7L4bpwt5rKrDLrkMZ7dXUdyEp9N8aREJ6kBxyHvk1pv/D8CoSJdrBV8PaTjpn+D' +
-  'm/HTOGXuLThZ6IFboMWXRXYoUmKp2fgJX/ka6a5TJepjChb1xStcQlowN+7Va3LOGjnWlzNpZsTNFqWli41shJrJHnFguSQa' +
-  'T5pGErfCICb9FjPZaZRBywdS+xxp7XBjlu3CcdXYOIg/csulGNX+xnoIb4zbg9c4bn0Ra8V0QCncXNnJaGwBJy/cAPwBOXjZ' +
-  'LSKeoZIrQ2iFvjVMZ8xJLTLEYbhne4mdYoCEx8oInhRlxli9rAbYZ1Zf9ADztD/9MyqX20k8C5eawGb/kMb//AixhBP1n3mU' +
-  'BlEF0B9hVS4GHV6tykoMHxqXRtu9O3lJvVRcaIGwPr0NSVNgH1HF45mt30NLRA28sYYuYfT/o+BHdBOGnDz4lRAYyri/R0eo' +
-  'K8uDkGmxmOx4l71gOdph/b1JWcQ/NmHasH2AWYEyOZ/k7rugeXrTjei++4QXcxJ6Ja6TUjc9Q93/4Y62jur3otGh/EbzfYt8' +
-  'NwNV3vqXcp7YbdErHwaRpUxO4VKyITDmtTvTsknuJ1o2/bxtwzKRU15Tr5fzS7Au4e/ldMchxZ/P+LdbMoyWvFLSEY2pgqw4' +
-  'KAiP83seZ0upSmD3EjSO4YTK0k/FC1/nOH9LFtNjMu7dNBX5dn6P3on8ocFNiwlSK+l685Rtgmup3/4UKrcf0x4dJPiZkbX5' +
-  'Yfaojd+o4LOZYvLn3eVX707tJ8bza6PpWfPxVZpWXTE=';
-
-  function b64decode(s) {
-    var chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-    var out = [], buf = 0, bits = 0;
-    for (var i = 0; i < s.length; i++) {
-      var c = s.charAt(i);
-      if (c === '=') break;
-      var v = chars.indexOf(c);
-      if (v < 0) continue;
-      buf = (buf << 6) | v; bits += 6;
-      if (bits >= 8) { bits -= 8; out.push((buf >> bits) & 0xff); }
+var DP_KEY = [0x44,0x37,0x43,0x36,0x46,0x37,0x31,0x41,0x31,0x32,0x31,0x35,0x33,0x45,0x45,0x35];
+var DP_IV  = [0x35,0x35,0x43,0x39,0x33,0x30,0x44,0x38,0x32,0x37,0x42,0x44,0x41,0x42,0x46,0x44];
+function gfMul(a, b) { var p = 0; for (var i = 0; i < 8; i++) { if (b & 1) p ^= a; var hi = a & 0x80; a = (a << 1) & 0xff; if (hi) a ^= 0x1b; b >>= 1; } return p; }
+var SBOX = [], INV_SBOX = [], MUL2 = [], MUL3 = [], MUL9 = [], MUL11 = [], MUL13 = [], MUL14 = [];
+(function buildTables() {
+  var inv = [0];
+  for (var i = 1; i < 256; i++) { for (var j = 1; j < 256; j++) if (gfMul(i, j) === 1) { inv[i] = j; break; } }
+  function affine(x) { return (x ^ ((x << 1) | (x >> 7)) ^ ((x << 2) | (x >> 6)) ^ ((x << 3) | (x >> 5)) ^ ((x << 4) | (x >> 4)) ^ 0x63) & 0xff; }
+  for (var k = 0; k < 256; k++) {
+    var s = affine(inv[k]); SBOX[k] = s; INV_SBOX[s] = k;
+    MUL2[k] = gfMul(k, 2); MUL3[k] = gfMul(k, 3); MUL9[k] = gfMul(k, 9);
+    MUL11[k] = gfMul(k, 11); MUL13[k] = gfMul(k, 13); MUL14[k] = gfMul(k, 14);
+  }
+})();
+var RCON = [1, 2, 4, 8, 16, 32, 64, 128, 27, 54];
+function aesExpandKey(key) {
+  var w = key.slice(0, 16);
+  for (var i = 4; i < 44; i++) {
+    var t = [w[(i - 1) * 4], w[(i - 1) * 4 + 1], w[(i - 1) * 4 + 2], w[(i - 1) * 4 + 3]];
+    if (i % 4 === 0) t = [SBOX[t[1]] ^ RCON[i / 4 - 1], SBOX[t[2]], SBOX[t[3]], SBOX[t[0]]];
+    for (var j = 0; j < 4; j++) w.push(w[(i - 4) * 4 + j] ^ t[j]);
+  }
+  return w;
+}
+function aesBlock(block, w, decrypt) {
+  var s = block.slice(0, 16), r, c;
+  function addKey(round) { for (var i = 0; i < 16; i++) s[i] ^= w[round * 16 + i]; }
+  function sub(inv) { for (var i = 0; i < 16; i++) s[i] = inv ? INV_SBOX[s[i]] : SBOX[s[i]]; }
+  function shift(inv) {
+    var o = s.slice(0, 16);
+    for (var row = 0; row < 4; row++) for (var col = 0; col < 4; col++) {
+      var src = inv ? (col - row + 4) % 4 : (col + row) % 4;
+      s[col * 4 + row] = o[src * 4 + row];
     }
-    return new Uint8Array(out);
   }
+  function mix() {
+    for (c = 0; c < 4; c++) { var a0 = s[c*4], a1 = s[c*4+1], a2 = s[c*4+2], a3 = s[c*4+3];
+      s[c*4]   = MUL2[a0] ^ MUL3[a1] ^ a2 ^ a3;
+      s[c*4+1] = a0 ^ MUL2[a1] ^ MUL3[a2] ^ a3;
+      s[c*4+2] = a0 ^ a1 ^ MUL2[a2] ^ MUL3[a3];
+      s[c*4+3] = MUL3[a0] ^ a1 ^ a2 ^ MUL2[a3]; }
+  }
+  function invMix() {
+    for (c = 0; c < 4; c++) { var a0 = s[c*4], a1 = s[c*4+1], a2 = s[c*4+2], a3 = s[c*4+3];
+      s[c*4]   = MUL14[a0] ^ MUL11[a1] ^ MUL13[a2] ^ MUL9[a3];
+      s[c*4+1] = MUL9[a0] ^ MUL14[a1] ^ MUL11[a2] ^ MUL13[a3];
+      s[c*4+2] = MUL13[a0] ^ MUL9[a1] ^ MUL14[a2] ^ MUL11[a3];
+      s[c*4+3] = MUL11[a0] ^ MUL13[a1] ^ MUL9[a2] ^ MUL14[a3]; }
+  }
+  if (!decrypt) {
+    addKey(0);
+    for (r = 1; r < 10; r++) { sub(false); shift(false); mix(); addKey(r); }
+    sub(false); shift(false); addKey(10);
+  } else {
+    addKey(10);
+    for (r = 9; r >= 1; r--) { sub(true); shift(true); addKey(r); invMix(); }
+    sub(true); shift(true); addKey(0);
+  }
+  return s;
+}
+function aesCbc(data, key, iv, decrypt) {
+  var w = aesExpandKey(key), out = [], prev = iv.slice(0, 16), i, j;
+  for (i = 0; i < data.length; i += 16) {
+    var blk = []; for (j = 0; j < 16; j++) blk[j] = data[i + j];
+    if (!decrypt) { for (j = 0; j < 16; j++) blk[j] ^= prev[j]; var enc = aesBlock(blk, w, false); for (j = 0; j < 16; j++) out.push(enc[j]); prev = enc; }
+    else { var dec = aesBlock(blk, w, true); for (j = 0; j < 16; j++) out.push(dec[j] ^ prev[j]); prev = blk; }
+  }
+  return out;
+}
 
-  var headers = {};
-  var src = ($response && $response.headers) || {};
-  Object.keys(src).forEach(function (k) {
-    var lk = k.toLowerCase();
-    if (lk === 'zstd-v' || lk === 'content-length' || lk === 'content-encoding') return;
-    headers[k] = src[k];
-  });
-  // 统一用小写键覆盖管线头，避免大小写重复键
-  Object.keys(headers).forEach(function (k) {
-    var lk = k.toLowerCase();
-    if (lk === 'pragma-compress' || lk === 'pragma-enc' || lk === 'pragma-ser') delete headers[k];
-  });
-  headers['pragma-compress'] = 'gzip';
-  headers['pragma-enc'] = 'aes';
-  headers['pragma-ser'] = 'dpobject';
+function inflate(data) {
+  var pos = 0, bitbuf = 0, bitcnt = 0, out = [];
+  function bits(n) { while (bitcnt < n) { bitbuf |= data[pos++] << bitcnt; bitcnt += 8; } var v = bitbuf & ((1 << n) - 1); bitbuf >>= n; bitcnt -= n; return v; }
+  function huff(lengths) {
+    var max = 0, i; for (i = 0; i < lengths.length; i++) if (lengths[i] > max) max = lengths[i];
+    var bl = new Array(max + 1).fill(0); for (i = 0; i < lengths.length; i++) if (lengths[i]) bl[lengths[i]]++;
+    var code = 0, next = new Array(max + 1).fill(0);
+    for (i = 1; i <= max; i++) { code = (code + bl[i - 1]) << 1; next[i] = code; }
+    var map = {};
+    for (i = 0; i < lengths.length; i++) if (lengths[i]) { var c = next[lengths[i]]++; map[lengths[i] + ':' + c] = i; }
+    return { map: map, max: max };
+  }
+  function decode(h) {
+    var code = 0;
+    for (var len = 1; len <= h.max; len++) { code = (code << 1) | bits(1); var k = len + ':' + code; if (k in h.map) return h.map[k]; }
+    throw new Error('inflate: bad code');
+  }
+  var LB = [3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258];
+  var LE = [0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0];
+  var DB = [1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577];
+  var DE = [0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13];
+  var last = 0;
+  while (!last) {
+    last = bits(1); var type = bits(2);
+    if (type === 0) {
+      bitbuf = 0; bitcnt = 0;
+      var len = data[pos] | (data[pos + 1] << 8); pos += 4;
+      for (var i = 0; i < len; i++) out.push(data[pos++]);
+    } else {
+      var lh, dh;
+      if (type === 2) {
+        var hlit = bits(5) + 257, hdist = bits(5) + 1, hclen = bits(4) + 4;
+        var order = [16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15];
+        var cl = new Array(19).fill(0);
+        for (var j = 0; j < hclen; j++) cl[order[j]] = bits(3);
+        var ch = huff(cl), lens = [];
+        while (lens.length < hlit + hdist) {
+          var sym = decode(ch);
+          if (sym < 16) lens.push(sym);
+          else if (sym === 16) { var rep = 3 + bits(2), pv = lens[lens.length - 1]; while (rep--) lens.push(pv); }
+          else if (sym === 17) { var r2 = 3 + bits(3); while (r2--) lens.push(0); }
+          else { var r3 = 11 + bits(7); while (r3--) lens.push(0); }
+        }
+        lh = huff(lens.slice(0, hlit)); dh = huff(lens.slice(hlit));
+      } else {
+        var fl = [], fd = [], q;
+        for (q = 0; q < 288; q++) fl.push(q < 144 ? 8 : q < 256 ? 9 : q < 280 ? 7 : 8);
+        for (q = 0; q < 32; q++) fd.push(5);
+        lh = huff(fl); dh = huff(fd);
+      }
+      while (true) {
+        var s2 = decode(lh);
+        if (s2 === 256) break;
+        if (s2 < 256) out.push(s2);
+        else {
+          var li = s2 - 257, length = LB[li] + bits(LE[li]);
+          var ds = decode(dh), dist = DB[ds] + bits(DE[ds]);
+          for (var m = 0; m < length; m++) out.push(out[out.length - dist]);
+        }
+      }
+    }
+  }
+  return out;
+}
+function gunzip(data) {
+  if (data[0] !== 0x1f || data[1] !== 0x8b || data[2] !== 8) throw new Error('not gzip');
+  var flg = data[3], pos = 10;
+  if (flg & 4) { var xlen = data[pos] | (data[pos + 1] << 8); pos += 2 + xlen; }
+  if (flg & 8) { while (data[pos++]) {} }
+  if (flg & 16) { while (data[pos++]) {} }
+  if (flg & 2) pos += 2;
+  return inflate(data.slice(pos));
+}
+var CRC_TABLE = (function () { var t = []; for (var n = 0; n < 256; n++) { var c = n; for (var k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1); t[n] = c >>> 0; } return t; })();
+function crc32(data) { var c = 0xffffffff; for (var i = 0; i < data.length; i++) c = CRC_TABLE[(c ^ data[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
+function gzipStored(data) {
+  var out = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3], pos = 0;
+  if (data.length === 0) out.push(1, 0, 0, 0xff, 0xff);
+  while (pos < data.length) {
+    var chunk = Math.min(65535, data.length - pos);
+    out.push(pos + chunk >= data.length ? 1 : 0, chunk & 0xff, (chunk >> 8) & 0xff, (~chunk) & 0xff, ((~chunk) >> 8) & 0xff);
+    for (var i = 0; i < chunk; i++) out.push(data[pos + i]);
+    pos += chunk;
+  }
+  var crc = crc32(data), sz = data.length >>> 0;
+  out.push(crc & 0xff, (crc >>> 8) & 0xff, (crc >>> 16) & 0xff, (crc >>> 24) & 0xff, sz & 0xff, (sz >>> 8) & 0xff, (sz >>> 16) & 0xff, (sz >>> 24) & 0xff);
+  return out;
+}
 
-  $done({ response: { status: 200, headers: headers, body: b64decode(BODY_B64) } });
+// dpobject: A=u16计数数组 B=u32长度字节串 D=8B I=u32 J=u64 F/T/N=无载荷 O=u16 schema对象 Q=u32 schema对象; 字段=0x4D+u16哈希+value; 对象以0x5A结束
+function parseValue(buf, st) {
+  var start = st.p, type = buf[st.p++], node = { type: type, start: start };
+  function u16() { var v = (buf[st.p] << 8) | buf[st.p + 1]; st.p += 2; return v; }
+  function u32() { var v = ((buf[st.p] << 24) | (buf[st.p + 1] << 16) | (buf[st.p + 2] << 8) | buf[st.p + 3]) >>> 0; st.p += 4; return v; }
+  if (type === 0x41) { node.count = u16(); node.children = []; for (var i = 0; i < node.count; i++) node.children.push(parseValue(buf, st)); }
+  else if (type === 0x42) { var len = u32(); node.dataStart = st.p; node.dataLen = len; st.p += len; }
+  else if (type === 0x44) { st.p += 8; }
+  else if (type === 0x49) { st.p += 4; }
+  else if (type === 0x4a || type === 0x4c) { st.p += 8; }
+  else if (type === 0x46 || type === 0x54 || type === 0x4e) { }
+  else if (type === 0x4f || type === 0x51) {
+    node.schema = (type === 0x4f) ? u16() : u32(); node.fields = [];
+    while (buf[st.p] !== 0x5a) {
+      if (buf[st.p] !== 0x4d) throw new Error('dpobject: field marker expected');
+      st.p++; var hash = u16(); var val = parseValue(buf, st);
+      node.fields.push({ hash: hash, value: val });
+    }
+    st.p++;
+  } else throw new Error('dpobject: unknown type 0x' + type.toString(16));
+  node.end = st.p; node.raw = buf.slice(node.start, node.end);
+  return node;
+}
+function utf8Decode(bytes) {
+  var s = '', i = 0;
+  while (i < bytes.length) {
+    var b = bytes[i];
+    if (b < 0x80) { s += String.fromCharCode(b); i++; }
+    else if (b < 0xe0) { s += String.fromCharCode(((b & 0x1f) << 6) | (bytes[i + 1] & 0x3f)); i += 2; }
+    else if (b < 0xf0) { s += String.fromCharCode(((b & 0x0f) << 12) | ((bytes[i + 1] & 0x3f) << 6) | (bytes[i + 2] & 0x3f)); i += 3; }
+    else {
+      var cp = ((b & 0x07) << 18) | ((bytes[i + 1] & 0x3f) << 12) | ((bytes[i + 2] & 0x3f) << 6) | (bytes[i + 3] & 0x3f);
+      cp -= 0x10000;
+      s += String.fromCharCode(0xd800 + (cp >> 10), 0xdc00 + (cp & 0x3ff));
+      i += 4;
+    }
+  }
+  return s;
+}
+function utf8Encode(str) {
+  var out = [];
+  for (var i = 0; i < str.length; i++) {
+    var c = str.charCodeAt(i);
+    if (c < 0x80) out.push(c);
+    else if (c < 0x800) { out.push(0xc0 | (c >> 6), 0x80 | (c & 0x3f)); }
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < str.length) {
+      var cp = 0x10000 + ((c - 0xd800) << 10) + (str.charCodeAt(++i) - 0xdc00);
+      out.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+    } else { out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f)); }
+  }
+  return out;
+}
+function serialize(node) {
+  if (node.replRaw) return node.replRaw;
+  if (node.type === 0x42 && node.repl) {
+    var d = node.repl;
+    return [0x42, (d.length >>> 24) & 0xff, (d.length >>> 16) & 0xff, (d.length >>> 8) & 0xff, d.length & 0xff].concat(d);
+  }
+  if (node.type === 0x41) {
+    var out = [0x41, (node.children.length >> 8) & 0xff, node.children.length & 0xff];
+    node.children.forEach(function (ch) { out = out.concat(serialize(ch)); });
+    return out;
+  }
+  if (node.type === 0x4f || node.type === 0x51) {
+    var o = [node.type];
+    if (node.type === 0x4f) o.push((node.schema >> 8) & 0xff, node.schema & 0xff);
+    else o.push((node.schema >>> 24) & 0xff, (node.schema >>> 16) & 0xff, (node.schema >>> 8) & 0xff, node.schema & 0xff);
+    node.fields.forEach(function (f) { o.push(0x4d, (f.hash >> 8) & 0xff, f.hash & 0xff); o = o.concat(serialize(f.value)); });
+    o.push(0x5a);
+    return o;
+  }
+  return node.raw;
+}
+function strOf(node, buf) {
+  if (!node || node.type !== 0x42) return null;
+  var s = '';
+  for (var j = 0; j < node.dataLen; j++) s += String.fromCharCode(buf[node.dataStart + j]);
+  return s;
+}
+
+function argBool(v) {
+  if (typeof v === 'boolean') return v;
+  if (typeof v === 'number') return v !== 0;
+  var s = String(v).toLowerCase();
+  return s === 'true' || s === '1' || s === 'yes' || s === 'on';
+}
+function nodeHasAdMarker(node, buf) {
+  if (!node) return false;
+  if (node.type === 0x42) {
+    var s = strOf(node, buf);
+    return !!(s && s.indexOf('ad_request_id') !== -1 && s.indexOf('launchid') !== -1);
+  }
+  if (node.type === 0x41) {
+    for (var i = 0; i < node.children.length; i++) if (nodeHasAdMarker(node.children[i], buf)) return true;
+  }
+  if (node.fields) {
+    for (var j = 0; j < node.fields.length; j++) if (nodeHasAdMarker(node.fields[j].value, buf)) return true;
+  }
+  return false;
+}
+(function main() {
+  try {
+    var enabled = true;
+    if (typeof $argument !== 'undefined' && $argument !== null) {
+      if (Array.isArray($argument) && $argument.length) enabled = argBool($argument[0]);
+      else if (typeof $argument === 'object' && $argument.home_hide_feed !== undefined) enabled = argBool($argument.home_hide_feed);
+    }
+    if (!enabled) { $done({}); return; }
+    var body = $response.body;
+    if (!body || body.length === 0 || body.length % 16 !== 0) { $done({}); return; }
+    var cipher = []; for (var i = 0; i < body.length; i++) cipher.push(body[i]);
+    var plain = aesCbc(cipher, DP_KEY, DP_IV, true);
+    var dp = gunzip(plain);
+    var st = { p: 0 };
+    var root = parseValue(dp, st);
+    var removed = 0;
+    if (root.fields) {
+      for (var fi = 0; fi < root.fields.length; fi++) {
+        var fld = root.fields[fi];
+        if (fld.hash === 0x90a7 && fld.value.type === 0x41) {
+          var before = fld.value.children.length;
+          fld.value.children = fld.value.children.filter(function (el) { return !nodeHasAdMarker(el, dp); });
+          removed = before - fld.value.children.length;
+        }
+      }
+    }
+    if (!removed) { $done({}); return; }
+    var newDp = serialize(root);
+    var gz = gzipStored(newDp);
+    while (gz.length % 16 !== 0) gz.push(0);
+    var enc = aesCbc(gz, DP_KEY, DP_IV, false);
+    $done({ body: new Uint8Array(enc) });
+  } catch (e) {
+    $done({});
+  }
 })();
