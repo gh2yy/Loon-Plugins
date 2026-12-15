@@ -1,10 +1,11 @@
-#!name = 大众点评精简 v8
+#!name = 大众点评精简 v9
 #!desc = 搜索页「搜索发现」「点评热点」改为回送合法空响应（内容不显示、且不触发 reject 的失败重试，搜索历史不再被拖慢），拦截开屏配置阻断开屏素材预下载，改写首页数据去掉右上角签到/金币入口与金刚区下方「点评榜单/免费试」运营位，改写「我的」页数据去掉笔记达人中心整节、免费试/大众评审/领点金币/活动中心四宫格与「发布第一篇笔记」引导，并改写 halo 配置去掉「我的」页底部「我的收藏/最近浏览」整段；首页信息流（上海频道金刚区下方瀑布流）以单张占位卡响应替换（可在参数里关「去首页信息流」），信息流主体不再显示，只剩约 1pt 高白色细条与「到底」页脚（已实测确认）；顶部频道（城市频道如上海/热点/附近/关注）可在参数里逐个开关隐藏，默认全保留，四个全开时自动保留城市频道避免空列表被 App 判无效。注意：已缓存的开屏素材与页面配置不会被本插件清除，启用后冷启一两次待缓存刷新即生效；开屏素材存量顽固时可删装点评一次清掉。
 #!author = Muse & 杏九
 #!date = 2026-12-14
 #!tag = 大众点评,搜索,开屏广告,签到入口,首页运营位,我的页,首页信息流,顶部频道
 
 # 修改日志：
+# - 2026-12-15 Muse：v9。去广告开关换新键名 feed_hide_ads：v8 沿用旧键 home_hide_feed，用户为保留信息流此前把该开关关着，存量值 false 延续到 v8 导致去广告不生效。换键后默认开直接生效，无需重装。
 # - 2026-12-15 Muse：v8。信息流改回保留、只去广告卡：用户确认要开着信息流。广告条目特征为条目内含 launchid/adshopid/ad_request_id JSON 串、标题「广告：」开头、点击直达商户/商场页（抓包 544/547 gzip 样本实证，每页 10 条含 2 条广告）；dianping-feed.js 重写为解密后删广告条目，开关改名「去信息流广告」默认开。zstd 响应解不了，新增复写把 indexfeeds 请求头 pragma-compress 改 gzip 并删 zstd-v；若服务端仍回 zstd，脚本原样放行。本地三份真实样本验证：含广告两份各删 2 条剩 8 条且可重解析，无广告一份原样放行。待真机实测服务端是否回 gzip。
 # - 2026-12-14 Muse：v7。v6 只拒 visual_page_get pageId=5189 后浮窗仍在；同组还有 check_in_activity_pop_up、galaxy_tasklist、galaxy_activity_lottery 等接口，改为 useroperation/activity/visualpage/ 全组拒。代价：打卡活动页相关数据一并被拒。
 # - 2026-12-14 Muse：v6。详情页右下「天天抽奖」浮窗与评论区一起出现，抓包 548 定案为打卡活动 visualpage（pageId=5189，utm_source=bixiangye）下发，新增复写只拒该 pageId 的 visual_page_get，其余活动页不动。首页信息流同轮抓包 indexfeeds 无改写记录，疑开关被关，待用户确认开关状态。
@@ -21,7 +22,7 @@
 # - 2026-12-13 Muse：新增⑩首页信息流去除与⑪顶部频道开关（上海频道金刚区下方双列瀑布流，guesslike/indexfeeds.bin）。定案：该接口新版已切 zstd+服务端字典、原响应不可读，但整体替换传输层成立（App 解压只看 pragma-compress 头）；空列表会被 App 当错误且不覆盖缓存、去不干净，故按用户接受的带残留形态回单张占位卡 + isEnd=true：styleId=27 普通卡剥净标题/图片/作者/跳转，图片宽高比 10000:1 把图片高估算压到约 1pt，标题与头像为空时总高只剩图片高。新脚本 dianping-feed.js?v=1 不解原响应、gzip/zstd 来响应一律替换并改头为 gzip，分页请求回同一响应；新增 [Argument] 开关 home_hide_feed（去首页信息流，默认开，关时原样放行），已有规则未改动。离线验证：gzip 与 zstd 真实样本模拟均输出同一占位响应，可解密→gunzip→重解析，feedItemList 恰 1 条、isEnd=true，开关关时透传。已知残留与风险：预计左列约 1pt 白色细条 +「到底」页脚；标题高若不为 0 可能剩 30–40pt 空白半列卡；空图片/空跳转无样本先例，用户已于当日实测确认搞定；关注/附近/热点频道是 Picasso 页、不走此接口，不受影响属预期。⑪顶部频道开关（上海/热点/附近/关注逐个显隐）：定案四频道同在 homeframe 的 sceneTabList（字段 0x39b6，11.75.2 样本恰四项），按 bizType 识别（home=城市频道，名称为「站点」、客户端换成当前城市名，故开关名写城市频道；hottopic=热点、nearby_2=附近、newfollow=关注），不靠名称匹配。客户端组装逐项遍历该列表、无写死追加，删一项即少一项；删城市频道后默认页找不到 home 时回退落到剩余频道（findCityIndex 无城市时取下标 1），不崩；删空则 count=0 被判 sceneTabList is invalid、整份响应丢弃并保留缓存/写死默认九频道，故脚本兜底：过滤后为空时保留城市频道（无则第一项）。homeframe 有本地缓存（冷启先画缓存、网络回来覆盖并写回缓存），首次开关后冷启可能先闪旧频道再刷新，之后冷启即新形态。dianping-home.js 升 ?v=5 新增四开关 hide_tab_city/hide_tab_hottopic/hide_tab_nearby/hide_tab_follow（默认关=保留），只挂 homeframe 规则 argument，其余规则与 home_hide_feed 未改动。离线验证：11.75.2 与 11.73.13 两份 homeframe 真实样本跑开关组合，全关与旧脚本输出逐字节一致，逐个开只删对应频道，四个全开四项样本兜底剩城市频道、八项样本剩其余四项，输出均可解密→gunzip→重解析、diff 只落频道列表与既有签到入口删除。待真机实测逐个开关与删城市频道后的落点。
 
 [Argument]
-home_hide_feed = switch,true,tag=去信息流广告,desc=开启后保留首页信息流、只删带「广告」标记的广告卡（点击直达商户/商场页那种）；关掉则广告卡恢复
+feed_hide_ads = switch,true,tag=去信息流广告,desc=开启后保留首页信息流、只删带「广告」标记的广告卡（点击直达商户/商场页那种）；关掉则广告卡恢复
 hide_tab_city = switch,false,tag=隐藏城市频道（上海）,desc=开启后隐藏首页顶部城市频道（当前城市如上海，含搜索下方金刚区等该页内容）；默认关=保留。四个频道全开时自动保留此频道
 hide_tab_hottopic = switch,false,tag=隐藏热点频道,desc=开启后隐藏首页顶部「热点」频道；默认关=保留
 hide_tab_nearby = switch,false,tag=隐藏附近频道,desc=开启后隐藏首页顶部「附近」频道；默认关=保留
@@ -82,7 +83,7 @@ http-response ^https?:\/\/mapi\.dianping\.com\/mapi\/hotsuggest\.bin script-path
 http-response ^https?:\/\/mapi\.dianping\.com\/mapi\/searchdirectsuggest\.bin script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/dianping-search.js?v=3, requires-body=true, binary-body-mode=true, tag=点评-搜索发现空响应
 
 # 首页信息流广告卡（guesslike/indexfeeds：保留信息流，只删广告条目；请求头改 gzip 逼服务端回可解析响应）
-http-response ^https?:\/\/mapi\.dianping\.com\/mapi\/guesslike\/indexfeeds\.bin script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/dianping-feed.js?v=2, requires-body=true, binary-body-mode=true, argument=[{home_hide_feed}], tag=点评-去信息流广告
+http-response ^https?:\/\/mapi\.dianping\.com\/mapi\/guesslike\/indexfeeds\.bin script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/dianping-feed.js?v=3, requires-body=true, binary-body-mode=true, argument=[{feed_hide_ads}], tag=点评-去信息流广告
 
 [Mitm]
 hostname = mapi.dianping.com

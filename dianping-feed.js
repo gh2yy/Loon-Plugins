@@ -271,7 +271,7 @@ function nodeHasAdMarker(node, buf) {
     var enabled = true;
     if (typeof $argument !== 'undefined' && $argument !== null) {
       if (Array.isArray($argument) && $argument.length) enabled = argBool($argument[0]);
-      else if (typeof $argument === 'object' && $argument.home_hide_feed !== undefined) enabled = argBool($argument.home_hide_feed);
+      else if (typeof $argument === 'object' && $argument.feed_hide_ads !== undefined) enabled = argBool($argument.feed_hide_ads);
     }
     if (!enabled) { $done({}); return; }
     var body = $response.body;
