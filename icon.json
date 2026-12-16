@@ -25,6 +25,10 @@
 		{
 			"name": "中国移动",
 			"url": "https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/icon/chinamobile.png"
+		},
+		{
+			"name": "kendeji",
+			"url": "https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/icon/kendeji.png"
 		}
 	]
 }
