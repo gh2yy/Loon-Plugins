@@ -1,10 +1,11 @@
-#!name = 大众点评精简 v8
-#!desc = 搜索页「搜索发现」「点评热点」改为回送合法空响应（内容不显示、且不触发 reject 的失败重试，搜索历史不再被拖慢），拦截开屏配置阻断开屏素材预下载，改写首页数据去掉右上角签到/金币入口与金刚区下方「点评榜单/免费试」运营位，改写「我的」页数据去掉笔记达人中心整节、免费试/大众评审/领点金币/活动中心四宫格与「发布第一篇笔记」引导，并改写 halo 配置去掉「我的」页底部「我的收藏/最近浏览」整段；首页信息流（上海频道金刚区下方瀑布流）以单张占位卡响应替换（可在参数里关「去首页信息流」），信息流主体不再显示，只剩约 1pt 高白色细条与「到底」页脚（已实测确认）；顶部频道（城市频道如上海/热点/附近/关注）可在参数里逐个开关隐藏，默认全保留，四个全开时自动保留城市频道避免空列表被 App 判无效。注意：已缓存的开屏素材与页面配置不会被本插件清除，启用后冷启一两次待缓存刷新即生效；开屏素材存量顽固时可删装点评一次清掉。
+#!name = 大众点评精简 v10
+#!desc = 搜索页「搜索发现」「点评热点」改为回送合法空响应（内容不显示、且不触发 reject 的失败重试，搜索历史不再被拖慢），拦截开屏配置阻断开屏素材预下载，改写首页数据去掉右上角签到/金币入口与金刚区下方「点评榜单/免费试」运营位，改写「我的」页数据去掉笔记达人中心整节（开关「去笔记达人中心」默认开）、免费试/大众评审/领点金币/活动中心四宫格与「发布第一篇笔记」引导，灰度新版「我的」页顶部「生活家计划」banner 直接去掉（无开关）、打卡足迹/评友中心双卡由开关「去打卡足迹与评友中心」默认开去掉，并改写 halo 配置去掉「我的」页底部「我的收藏/最近浏览」整段；首页信息流（上海频道金刚区下方瀑布流）以单张占位卡响应替换（可在参数里关「去首页信息流」），信息流主体不再显示，只剩约 1pt 高白色细条与「到底」页脚（已实测确认）；顶部频道（城市频道如上海/热点/附近/关注）可在参数里逐个开关隐藏，默认全保留，四个全开时自动保留城市频道避免空列表被 App 判无效。注意：已缓存的开屏素材与页面配置不会被本插件清除，启用后冷启一两次待缓存刷新即生效；开屏素材存量顽固时可删装点评一次清掉。
 #!author = Muse & 杏九
-#!date = 2026-12-14
+#!date = 2026-12-18
 #!tag = 大众点评,搜索,开屏广告,签到入口,首页运营位,我的页,首页信息流,顶部频道
 
 # 修改日志：
+# - 2026-12-18 Muse：v10（跳过曾推又撤的 v9）。适配「我的」页灰度新版（抓包 571 定案：mynobleuser 的 hitLifeArtistExperiment 由 0 变 1 后整页换组装，入口数据改走 getmytabelementsv3、v8 规则只到 v2，mytabfeedpromote 的 promotes 已为 null、免费试/大众评审改在 v3 的 list/simpleList 里，本次按用户范围不动它们；v8 其余改写在 571 里均有 replace 记录、仍在生效）。三项：①顶部「生活家计划」banner 直接去掉、无开关——noble/mytablifeartistcard 的 cardState 置 0 并清 unveilingExtra 揭幕内容，客户端 Picasso 包 ac() 判定不建卡、高度 0；②打卡足迹/评友中心双卡做开关 hide_checkin_review_cards 默认开——friendship/mynobleuser 的 lifeArtistHeadCardList 按 cardKey/title 摘除 checkin/review 两卡，客户端 layout() 对空列表回高度 0；③笔记达人中心做开关 hide_note_center 默认开——getmytabelements 规则扩到 v3，开启时摘 list/simpleList 的 CreatorCenter 元素、清 noteList、hitCheckInRefactorExp 置 false，关时原样放行（注意新版模块在 noteList 为空时可能回落「发布你的第一篇笔记」引导条，Picasso 包 pf.resolveLayoutMode 实证，待真机确认）。dianping-home.js 升 ?v=12。本地以 571 真实响应模拟开关开/关两路与旧抓包 544/545 回归，待真机实测。
 # - 2026-12-15 Muse：v8。信息流改回保留、只去广告卡：用户确认要开着信息流。广告条目特征为条目内含 launchid/adshopid/ad_request_id JSON 串、标题「广告：」开头、点击直达商户/商场页（抓包 544/547 gzip 样本实证，每页 10 条含 2 条广告）；dianping-feed.js 重写为解密后删广告条目，开关改名「去信息流广告」默认开。zstd 响应解不了，新增复写把 indexfeeds 请求头 pragma-compress 改 gzip 并删 zstd-v；若服务端仍回 zstd，脚本原样放行。本地三份真实样本验证：含广告两份各删 2 条剩 8 条且可重解析，无广告一份原样放行。待真机实测服务端是否回 gzip。
 # - 2026-12-14 Muse：v7。v6 只拒 visual_page_get pageId=5189 后浮窗仍在；同组还有 check_in_activity_pop_up、galaxy_tasklist、galaxy_activity_lottery 等接口，改为 useroperation/activity/visualpage/ 全组拒。代价：打卡活动页相关数据一并被拒。
 # - 2026-12-14 Muse：v6。详情页右下「天天抽奖」浮窗与评论区一起出现，抓包 548 定案为打卡活动 visualpage（pageId=5189，utm_source=bixiangye）下发，新增复写只拒该 pageId 的 visual_page_get，其余活动页不动。首页信息流同轮抓包 indexfeeds 无改写记录，疑开关被关，待用户确认开关状态。
@@ -54,6 +55,8 @@ show_all = switch,true,tag=金刚区-全部服务,desc=开启后首页金刚区�
 show_yuangongcan = switch,false,tag=金刚区-员工餐,desc=开启后首页金刚区显示「员工餐」入口；默认关
 show_liren = switch,false,tag=金刚区-丽人美发,desc=开启后首页金刚区显示「丽人美发」入口；默认关
 hide_sidebar_float = switch,true,tag=去侧边栏小浮窗,desc=开启后去掉首页/详情页右下角小熊猫「免费领」等侧边栏运营浮窗（operationcomponents 的 SideBar 组件）；默认开
+hide_checkin_review_cards = switch,true,tag=去打卡足迹与评友中心,desc=开启后去掉灰度新版「我的」页顶部 banner 下方的打卡足迹/评友中心双卡；默认开，关掉则双卡恢复
+hide_note_center = switch,true,tag=去笔记达人中心,desc=开启后去掉「我的」页笔记达人中心整节（发笔记/0元探店/点星/真探官）；默认开，关掉则恢复
 
 [Rewrite]
 # 开屏广告配置（预下载入口，http/https 均拦）
@@ -65,15 +68,19 @@ request if ${url} ~= /^https?:\/\/mapi\.dianping\.com\/mapi\/useroperation\/acti
 
 [Script]
 # 首页右上角签到/金币入口（homeframe 根部秒杀权益对象）
-http-response ^https?:\/\/mapi\.dianping\.com\/mapi\/dphomepage\/homeframe\.bin script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/dianping-home.js?v=11, requires-body=true, binary-body-mode=true, argument=[{hide_tab_city},{hide_tab_hottopic},{hide_tab_nearby},{hide_tab_follow}], tag=点评-去首页签到入口与顶部频道开关
+http-response ^https?:\/\/mapi\.dianping\.com\/mapi\/dphomepage\/homeframe\.bin script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/dianping-home.js?v=12, requires-body=true, binary-body-mode=true, argument=[{hide_tab_city},{hide_tab_hottopic},{hide_tab_nearby},{hide_tab_follow}], tag=点评-去首页签到入口与顶部频道开关
 # 金刚区下方「点评榜单/免费试」运营位（indexmodules 运营位数组）
-http-response ^https?:\/\/mapi\.dianping\.com\/mapi\/dphomepage\/indexmodules\.bin script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/dianping-home.js?v=11, requires-body=true, binary-body-mode=true, argument=[{show_meishi},{show_xiuxian},{show_jiudian},{show_jingdian},{show_waimai},{show_yiliao},{show_tejia},{show_shangchang},{show_yangche},{show_dianying},{show_shenghuo},{show_shangou},{show_xiaoxiang},{show_kanbing},{show_lifa},{show_anmo},{show_xiyu},{show_ktv},{show_yimei},{show_jiuba},{show_jianshen},{show_qinzi},{show_spa},{show_zizhi},{show_all},{show_yuangongcan},{show_liren}], tag=点评-去点评榜单免费试与金刚区开关
+http-response ^https?:\/\/mapi\.dianping\.com\/mapi\/dphomepage\/indexmodules\.bin script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/dianping-home.js?v=12, requires-body=true, binary-body-mode=true, argument=[{show_meishi},{show_xiuxian},{show_jiudian},{show_jingdian},{show_waimai},{show_yiliao},{show_tejia},{show_shangchang},{show_yangche},{show_dianying},{show_shenghuo},{show_shangou},{show_xiaoxiang},{show_kanbing},{show_lifa},{show_anmo},{show_xiyu},{show_ktv},{show_yimei},{show_jiuba},{show_jianshen},{show_qinzi},{show_spa},{show_zizhi},{show_all},{show_yuangongcan},{show_liren}], tag=点评-去点评榜单免费试与金刚区开关
 # 首页/详情页侧边栏小浮窗（operationcomponents 的 HomePageSideBarSection 组件，2026-12-14 抓包 546 定案）
-http-response ^https?:\/\/mapi\.dianping\.com\/mapi\/dphomepage\/operationcomponents\.bin script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/dianping-home.js?v=11, requires-body=true, binary-body-mode=true, argument=[{hide_sidebar_float}], tag=点评-去侧边栏小浮窗
+http-response ^https?:\/\/mapi\.dianping\.com\/mapi\/dphomepage\/operationcomponents\.bin script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/dianping-home.js?v=12, requires-body=true, binary-body-mode=true, argument=[{hide_sidebar_float}], tag=点评-去侧边栏小浮窗
 # 「我的」页四宫格（mytabfeedpromotev2 的 promotes 数组四项）
-http-response ^https?:\/\/mapi\.dianping\.com\/mapi\/mytabfeedpromote(?:v2)?\.bin script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/dianping-home.js?v=11, requires-body=true, binary-body-mode=true, tag=点评-去我的页四宫格
-# 「我的」页笔记达人中心整节（getmytabelementsv2 的 list 元素 + noteList）
-http-response ^https?:\/\/mapi\.dianping\.com\/mapi\/getmytabelements(?:v2)?\.bin script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/dianping-home.js?v=11, requires-body=true, binary-body-mode=true, tag=点评-去笔记达人中心
+http-response ^https?:\/\/mapi\.dianping\.com\/mapi\/mytabfeedpromote(?:v2)?\.bin script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/dianping-home.js?v=12, requires-body=true, binary-body-mode=true, tag=点评-去我的页四宫格
+# 「我的」页笔记达人中心整节（getmytabelements v1/v2/v3 的 list 元素 + noteList，开关 hide_note_center 默认开；灰度新版走 v3）
+http-response ^https?:\/\/mapi\.dianping\.com\/mapi\/getmytabelements(?:v2|v3)?\.bin script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/dianping-home.js?v=12, requires-body=true, binary-body-mode=true, argument=[{hide_note_center}], tag=点评-去笔记达人中心
+# 灰度新版「我的」页顶部「生活家计划」banner（mytablifeartistcard 的 cardState 置 0 + 清揭幕内容，无开关直接去掉）
+http-response ^https?:\/\/mapi\.dianping\.com\/mapi\/noble\/mytablifeartistcard\.bin script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/dianping-home.js?v=12, requires-body=true, binary-body-mode=true, tag=点评-去生活家计划banner
+# 灰度新版「我的」页打卡足迹/评友中心双卡（mynobleuser 的 lifeArtistHeadCardList，开关 hide_checkin_review_cards 默认开）
+http-response ^https?:\/\/mapi\.dianping\.com\/mapi\/friendship\/mynobleuser\.bin script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/dianping-home.js?v=12, requires-body=true, binary-body-mode=true, argument=[{hide_checkin_review_cards}], tag=点评-去打卡足迹评友中心
 # 「我的」页底部「我的收藏/最近浏览」整段（halo 键 my_favor_history）
 http-response ^https?:\/\/mapi\.dianping\.com\/mapi\/halo\/halo\.newparam script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/dianping-halo.js?v=5, requires-body=true, tag=点评-去收藏浏览区
 # 搜索落地页数据（hotsuggest：点评热点/推荐词条）——回合法空响应替代 reject，避免失败重试拖慢历史渲染

@@ -8,7 +8,9 @@
 //   并按 [Argument] 开关过滤金刚区功能入口（根字段 0xc149 内 0x9558 数组，按标题字段 0x7ab8 识别），
 //   默认只开美食/休闲玩乐/电影演出/全部服务，其余默认关；名单外的新入口默认隐藏，全关时兜底保留全部服务。
 // - mytabfeedpromote(v2).bin（JSON 载荷）：从 promotes 中摘除 mianfeishi/assess/mrfl/activitycenter，即「我的」页四宫格（免费试/大众评审/领点金币/活动中心）。
-// - getmytabelements(v2).bin（JSON 载荷，v1/v2 都钩：2026-12-14 重装后抓包实证 App 同时请求 v1 且笔记达人中心由 v1 渲染）：从 list 摘除「笔记达人中心」元素并清空 noteList，即「我的」页笔记达人中心整节。
+// - getmytabelements(v2|v3).bin（JSON 载荷，v1/v2/v3 都钩：2026-12-14 抓包实证旧版页面由 v1 渲染；2026-12-18 抓包 571 定案灰度新版「我的」页改走 v3、v8 规则只到 v2 故笔记达人中心回来）：开关 hide_note_center 默认开，开启时从 list 摘除「笔记达人中心」元素（title/elementId/tagId 三路识别）并清空 noteList、hitCheckInRefactorExp 置 false；关时原样放行。
+// - noble/mytablifeartistcard.bin（JSON 载荷，灰度新版顶部「生活家计划」banner，无开关直接去掉）：cardState 置 0（客户端 Picasso 包 ac() 判定 cardState 不在 1~4 即不建卡、高度 0）并清 unveilingExtra 的 shouldShowUnveiling/mainImageUrl/subText/actText（cardState=1 揭幕态的第二道判定），双路兜底。
+// - friendship/mynobleuser.bin（JSON 载荷）：开关 hide_checkin_review_cards 默认开，开启时从 lifeArtistHeadCardList 摘除打卡足迹（cardKey=checkin）与评友中心（cardKey=review）双卡（cardKey/title 双路识别）；客户端 layout() 对空列表回高度 0，不留空白；关时原样放行。
 // 无目标对象或任一步异常时原样放行。
 // 验证：2026-11-13 以 11.74.2 与 11.75.2 真实抓包样本全链路验证（删除后可重解析、其余字段逐字节不变）。
 var DP_KEY = [0x44,0x37,0x43,0x36,0x46,0x37,0x31,0x41,0x31,0x32,0x31,0x35,0x33,0x45,0x45,0x35];
@@ -387,6 +389,20 @@ function filterKingKong(root, dp) {
 
 var PROMOTE_DROP = { mianfeishi: 1, assess: 1, mrfl: 1, activitycenter: 1 };
 var NOTE_CENTER_TITLE = '笔记达人中心';
+// 单开关 argument 读取：数组形态取 [0]、对象形态按名取；未声明/未传时默认开（保持旧版无条件隐藏行为）
+// 注意 $argument 未声明时直接引用抛 ReferenceError（v3 教训），必须先 typeof 判断
+function argSwitch(name) {
+  if (typeof $argument === 'undefined' || $argument === null) return true;
+  var v = Array.isArray($argument) ? $argument[0] : $argument[name];
+  if (v === undefined || v === null) return true;
+  return argBool(v);
+}
+function isNoteCenterEl(el) {
+  return !!el && (el.title === NOTE_CENTER_TITLE || el.elementId === 'CreatorCenter' || el.tagId === 'me.CreatorCenter');
+}
+function isCheckinReviewCard(el) {
+  return !!el && (el.cardKey === 'checkin' || el.cardKey === 'review' || el.title === '打卡足迹' || el.title === '评友中心');
+}
 function editJsonPayload(root, dp, mode) {
   // 根字段 0xef84 为 B 串，内含 JSON 文本；就地改写后以 repl 换入新串
   for (var i = 0; i < root.fields.length; i++) {
@@ -401,14 +417,38 @@ function editJsonPayload(root, dp, mode) {
         if (keptP.length !== obj.promotes.length) { obj.promotes = keptP; changed = true; }
       }
     } else if (mode === 'mytab') {
-      if (obj.list && obj.list.length) {
-        var keptL = obj.list.filter(function (el) { return el.title !== NOTE_CENTER_TITLE; });
-        if (keptL.length !== obj.list.length) { obj.list = keptL; changed = true; }
+      if (argSwitch('hide_note_center')) {
+        if (obj.list && obj.list.length) {
+          var keptL = obj.list.filter(function (el) { return !isNoteCenterEl(el); });
+          if (keptL.length !== obj.list.length) { obj.list = keptL; changed = true; }
+        }
+        if (obj.simpleList && obj.simpleList.length) {
+          var keptS = obj.simpleList.filter(function (el) { return !isNoteCenterEl(el); });
+          if (keptS.length !== obj.simpleList.length) { obj.simpleList = keptS; changed = true; }
+        }
+        if (obj.noteList && obj.noteList.length) { obj.noteList = []; changed = true; }
+        // 笔记模块实验标记：旧版页面以 hitCheckInRefactorExp===true 判定笔记实验命中，
+        // 命中才渲染达人中心节与「发布第一篇笔记」引导；置 false 后旧版整模块不渲染。
+        // 灰度新版（v3）该值本为 false、模块靠 noteList 非空渲染，清 noteList 后新版模块
+        // 可能回落「发布你的第一篇笔记」引导条（Picasso 包 pf.resolveLayoutMode 实证），待真机确认
+        if (obj.hitCheckInRefactorExp) { obj.hitCheckInRefactorExp = false; changed = true; }
       }
-      if (obj.noteList && obj.noteList.length) { obj.noteList = []; changed = true; }
-      // 笔记模块总开关：UserCenter 包内 mg() 以 hitCheckInRefactorExp===true 判定笔记实验命中，
-      // 命中才渲染达人中心节与「发布第一篇笔记」引导；置 false 后整模块不渲染（2026-11-14 据 usermain 包源码定案）
-      if (obj.hitCheckInRefactorExp) { obj.hitCheckInRefactorExp = false; changed = true; }
+    } else if (mode === 'lifeartistcard') {
+      // 顶部「生活家计划」banner，无开关直接去掉：cardState 置 0 让客户端不建卡，
+      // 再清揭幕态内容字段作第二道判定（任一字段被服务端改名时另一道仍生效）
+      if (obj.cardState) { obj.cardState = 0; changed = true; }
+      var ue = obj.unveilingExtra;
+      if (ue) {
+        if (ue.shouldShowUnveiling) { ue.shouldShowUnveiling = false; changed = true; }
+        if (ue.mainImageUrl) { ue.mainImageUrl = null; changed = true; }
+        if (ue.subText) { ue.subText = null; changed = true; }
+        if (ue.actText) { ue.actText = null; changed = true; }
+      }
+    } else if (mode === 'nobleuser') {
+      if (argSwitch('hide_checkin_review_cards') && obj.lifeArtistHeadCardList && obj.lifeArtistHeadCardList.length) {
+        var keptC = obj.lifeArtistHeadCardList.filter(function (el) { return !isCheckinReviewCard(el); });
+        if (keptC.length !== obj.lifeArtistHeadCardList.length) { obj.lifeArtistHeadCardList = keptC; changed = true; }
+      }
     }
     if (changed) { f.value.repl = utf8Encode(JSON.stringify(obj)); return 1; }
     return 0;
@@ -431,6 +471,10 @@ function editJsonPayload(root, dp, mode) {
       removed = editJsonPayload(root, dp, 'promote');
     } else if (root.fields && url.indexOf('getmytabelements') !== -1) {
       removed = editJsonPayload(root, dp, 'mytab');
+    } else if (root.fields && url.indexOf('mytablifeartistcard') !== -1) {
+      removed = editJsonPayload(root, dp, 'lifeartistcard');
+    } else if (root.fields && url.indexOf('mynobleuser') !== -1) {
+      removed = editJsonPayload(root, dp, 'nobleuser');
     } else if (root.fields && url.indexOf('operationcomponents') !== -1) {
       var hideFloat = true;
       if (typeof $argument !== 'undefined' && Array.isArray($argument) && $argument.length) hideFloat = argBool($argument[0]);
