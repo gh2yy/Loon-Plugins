@@ -1,0 +1,17 @@
+#!name = 哔哩哔哩PCDN拦截 v1
+#!desc = 拦截哔哩哔哩 PCDN 节点（mcdn/pcdn/szbdyd），视频 CDN acgvideo 直连
+#!author = gh2yy
+#!date = 2026-12-19
+#!tag = 哔哩哔哩,PCDN
+#!homepage = https://github.com/gh2yy/Loon-Plugins
+#!icon = https://raw.githubusercontent.com/sooyaaabo/IconLibrary/main/App/BilibiliPink.png
+
+# 修改日志：
+# - 2026-12-19 Muse：自补充规则 annex 的 bilibili 测试组 5 条单拎成独立插件，规则未改；annex 同步移除该组。
+
+[Rule]
+DOMAIN-SUFFIX,acgvideo.com,DIRECT
+DOMAIN,pcdn.biliapi.net,REJECT
+DOMAIN-SUFFIX,mcdn.bilivideo.com,REJECT
+DOMAIN-SUFFIX,mcdn.bilivideo.cn,REJECT
+DOMAIN-SUFFIX,szbdyd.com,REJECT

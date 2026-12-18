@@ -1,20 +1,14 @@
 #!name = 补充规则
 #!desc = 自用本地规则汇总
 #!author = gh2yy
-#!date = 2026-10-28
+#!date = 2026-12-19
 #!tag = 规则,自用
 
 # 修改日志：
+# - 2026-12-19 Muse：bilibili 测试组 5 条单拎为独立插件 bilipcdn（哔哩哔哩PCDN拦截），annex 不再收录该组。
 # - 2026-10-28 Muse：首版把主配置本地规则整组迁出收纳，当日定型：删去已有独立插件的海雀/懂球帝/央视频三组（不重复收录）；海角社区一条改走兜底策略 Final 并启用；按现行配置对齐，新增 bilibili 测试组 5 条，移除淘宝测试组与招行/中国移动备忘。
 
 [Rule]
-# ================= bilibili测试 =================
-DOMAIN-SUFFIX,acgvideo.com,DIRECT
-DOMAIN,pcdn.biliapi.net,REJECT
-DOMAIN-SUFFIX,mcdn.bilivideo.com,REJECT
-DOMAIN-SUFFIX,mcdn.bilivideo.cn,REJECT
-DOMAIN-SUFFIX,szbdyd.com,REJECT
-
 # ================= 本地 =================
 DOMAIN-KEYWORD,okaapps,DIRECT
 DOMAIN-KEYWORD,vidhub,DIRECT
