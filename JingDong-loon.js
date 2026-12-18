@@ -1,4 +1,4 @@
-// 京东精简 v13: 首页/顶栏/我的页各项均可由插件开关控制（默认全开）
+// 京东精简 v14: 首页/顶栏/我的页各项均可由插件开关控制（默认全开）
 (function () {
   var ARG_KEYS = ["home_hide_floors", "top_hide_miaosong", "top_hide_xinpin", "top_hide_banner", "mine_hide_wallet", "mine_hide_recommend", "home_hide_second_floor", "top_hide_tejia", "search_only_history", "mine_hide_equity_card"];
   var cfg = {};
@@ -60,7 +60,9 @@
       obj.floors = obj.floors.filter(function (f) {
         if (!f) return false;
         if (cfg.mine_hide_recommend && f.mId === "recommendfloor") return false;
-        if (cfg.mine_hide_wallet && f.data && f.data.tnConfig && f.data.tnConfig.mId === "simpleCardFloor") return false;
+        // 钱包模块：旧标识 simpleCardFloor，新版服务端已撤 tnConfig.mId，改认 tnData.nodes+verticalLine 特征
+        var td0 = (f.data && f.data.tnData) || {};
+        if (cfg.mine_hide_wallet && ((f.data && f.data.tnConfig && f.data.tnConfig.mId === "simpleCardFloor") || (Array.isArray(td0.nodes) && "verticalLine" in td0))) return false;
         return true;
       });
       if (obj.floors.length !== before) changed = true;
@@ -68,7 +70,8 @@
     // 资产行下方横幅卡（优惠券去使用/红包去领取一类），资产行本身保留
     if (cfg.mine_hide_equity_card && Array.isArray(obj.floors)) {
       obj.floors.forEach(function (f) {
-        if (f && f.data && f.data.tnConfig && f.data.tnConfig.mId === "equityFloor" && f.data.tnData) {
+        // 资产楼层：旧标识 equityFloor，新版改认 tnData.equityList 特征
+        if (f && f.data && f.data.tnData && ((f.data.tnConfig && f.data.tnConfig.mId === "equityFloor") || Array.isArray(f.data.tnData.equityList))) {
           ["cardList", "cardListStatic", "bigSaleFloor"].forEach(function (k) {
             if (k in f.data.tnData) { delete f.data.tnData[k]; changed = true; }
           });
