@@ -1,0 +1,45 @@
+#!name = 贴吧去广告 v1
+#!desc = 移除开屏、信息流与帖内广告，精简个人页、侧边栏、进吧页与吧主页，去除顶栏活动入口，屏蔽推荐页视频帖
+#!author = nekosayax, app2smile, ZenmoFeiShi（原版）；Loon 转换 gh2yy/Muse
+#!homepage = https://codeberg.org/nekosayax
+#!date = 2026-12-18
+#!tag = 贴吧，去广告，界面精简
+
+# 上游：nekosayax/neko.hub（Codeberg，GPL-3.0）Surge 模块 Tieba.AdBlock.sgmodule
+# https://codeberg.org/nekosayax/neko.hub/raw/branch/modules/Surge/Tieba.AdBlock.sgmodule
+# 转换说明（2026-12-18，待真机实测，未定版）：
+# - [Rule] 2 条原样转入，REJECT-DROP 改 Loon 的 REJECT，pre-matching Loon 无此参数、去掉。
+# - 上游 13 条 http-response-jq 等价翻译为 Tieba-loon.js（托管在本仓库），
+#   按接口路径分发，判定条件与上游 jq 一致；两个开关保留为下方 [Argument]，
+#   默认关（显示），与上游默认 0 一致。隐藏会员横幅后会留白色空框（上游注明）。
+# - protobuf 脚本 proto.js 直接引用上游 Codeberg 原址（不转存，随上游更新）：
+#   已核它读 $response.body、回 $done({body})、用 $response.status，
+#   与 Loon binary-body-mode 的接口一致，无需改写。
+# - [MITM] 三个 hostname 原样转入。
+
+[Argument]
+hide_auxiliary_func = switch,false,tag=隐藏辅助功能,desc=[我的页] 辅助功能入口，开启隐藏、关闭显示
+hide_vip_banner = switch,false,tag=隐藏成为贴吧会员,desc=[我的页] 会员横幅，开启隐藏、关闭显示；隐藏后会留白色空框
+
+[Rule]
+DOMAIN,180.76.76.200,REJECT
+IP-CIDR,180.76.76.200/32,REJECT,no-resolve
+
+[Script]
+http-response ^https?:\/\/(?:tiebac|c\.tieba)\.baidu\.com\/c\/f\/ad\/getSplashAd$ script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Tieba-loon.js?v=1, requires-body=true, timeout=10, tag=贴吧-去开屏广告
+http-response ^https?:\/\/(?:tiebac|c\.tieba)\.baidu\.com\/tiebaads\/commonbatch\?[^#]*adcmd= script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Tieba-loon.js?v=1, requires-body=true, timeout=10, tag=贴吧-批量广告清空
+http-response ^https?:\/\/(?:tiebac|c\.tieba)\.baidu\.com\/c\/f\/pb\/picpage$ script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Tieba-loon.js?v=1, requires-body=true, timeout=10, tag=贴吧-图片页去直播推荐
+http-response ^https?:\/\/(?:tiebac|c\.tieba)\.baidu\.com\/c\/s\/sync$ script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Tieba-loon.js?v=1, requires-body=true, timeout=10, tag=贴吧-同步配置关广告开关
+http-response ^https?:\/\/(?:tiebac|c\.tieba)\.baidu\.com\/c\/f\/frs\/page$ script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Tieba-loon.js?v=1, requires-body=true, timeout=10, tag=贴吧-吧主页去广告
+http-response ^https?:\/\/(?:tiebac|c\.tieba)\.baidu\.com\/c\/f\/frs\/threadlist$ script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Tieba-loon.js?v=1, requires-body=true, timeout=10, tag=贴吧-帖子列表去商品
+http-response ^https?:\/\/(?:tiebac|c\.tieba)\.baidu\.com\/c\/f\/pb\/page$ script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Tieba-loon.js?v=1, requires-body=true, timeout=10, tag=贴吧-帖内去广告
+http-response ^https?:\/\/(?:tiebac|c\.tieba)\.baidu\.com\/c\/f\/excellent\/personalized$ script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Tieba-loon.js?v=1, requires-body=true, timeout=10, tag=贴吧-推荐页去广告与视频帖
+http-response ^https?:\/\/(?:tiebac|c\.tieba)\.baidu\.com\/c\/f\/frs\/generalTabList$ script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Tieba-loon.js?v=1, requires-body=true, timeout=10, tag=贴吧-进吧页去商品
+http-response ^https?:\/\/tiebac\.baidu\.com\/c\/u\/user\/profile$ script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Tieba-loon.js?v=1, requires-body=true, timeout=10, argument=[{hide_auxiliary_func},{hide_vip_banner}], tag=贴吧-个人页精简
+http-response ^https?:\/\/tiebac\.baidu\.com\/c\/f\/sidebar\/home$ script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Tieba-loon.js?v=1, requires-body=true, timeout=10, tag=贴吧-侧边栏精简
+http-response ^https?:\/\/tieba\.baidu\.com\/c\/f\/forum\/getForumAlbum$ script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Tieba-loon.js?v=1, requires-body=true, timeout=10, tag=贴吧-吧相册清空
+http-response ^https?:\/\/(?:tiebac|c\.tieba)\.baidu\.com\/c\/f\/frs\/frsBottom$ script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/Tieba-loon.js?v=1, requires-body=true, timeout=10, tag=贴吧-吧底栏去活动卡
+http-response ^https?:\/\/(?:tiebac|c\.tieba)\.baidu\.com\/c\/(?:b\/ad\/adBid|f\/(?:frs\/(?:page|threadlist|generalTabList)|ad\/getFeedAd|pb\/page|excellent\/personalized))\?cmd script-path=https://codeberg.org/nekosayax/neko.hub/raw/branch/modules/Surge/scripts/tieba/proto.js, requires-body=true, binary-body-mode=true, timeout=30, tag=贴吧-proto去广告
+
+[MITM]
+hostname = tiebac.baidu.com, c.tieba.baidu.com, tieba.baidu.com
