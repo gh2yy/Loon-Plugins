@@ -1,0 +1,12 @@
+Package: com.huami.dyyy
+Name: DYYY (仅隐藏设置)
+Version: 3.0.2+hide1
+Description: DYYY 仅隐藏设置版（基于 huami 开源版 3.0.2，只保留隐藏设置模块）。仅供学习交流，请在 24 小时内自觉删除。
+Homepage: https://github.com/huami1314/DYYY
+Section: Tweaks
+Depends: firmware (>= 5.0), mobilesubstrate
+Priority: optional
+Maintainer: huami
+Author: huami
+Architecture: iphoneos-arm
+Icon: https://Mieing.Github.io/repo/file/TikTok.png
