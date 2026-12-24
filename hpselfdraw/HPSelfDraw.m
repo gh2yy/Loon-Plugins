@@ -1,21 +1,26 @@
-// HPSelfDraw-v0.1.m — 虎扑自绘底栏新线 · 纯观察版（零强制改动）
-// 目标：虎扑 8.1.9 改包。基于 HPGlassBar-v109（v12.1 + HPSceneBridge）改造：
-//   - 保留 HPSceneBridge 原样（文件后半段，逐字摘自 v109，防场景清单包黑屏）；
-//   - 删掉 v109 全部底栏视觉/行为改动：无胶囊、无透镜、不藏背景/按钮、
-//     不建自建按钮、不改布局、不改点击——底栏长什么样、怎么响应，全是虎扑原样；
-//   - 只观察：视图层级 dump、点击/选中调用链日志、按钮子树（找角标/红点源头）、
-//     二级页底栏 hidden/frame 变化日志；
-//   - 唯一新增 UI：窗口右缘一个 44x44 半透明「导出」按钮，点它把全量日志复制到剪贴板。
-// 纯运行时 swizzle（method_setImplementation，同 v109 的 HPSwap 风格），无 substrate 依赖。
-// 本文件按 MRC 编写（同 v109）。所有钩子：方法不存在则记 "missing" 跳过；
-// 参数个数与预期不符则记 "argcount mismatch" 跳过；每个钩子安装时先打类型编码备查；
-// 同一方法只钩一次（gInstalled 总闸 + 每钩子独立 orig 判空）。
+// HPSelfDraw-v0.2.m — 虎扑自绘底栏新线 · 自绘接管版（第一版）
+// 目标：虎扑 8.1.9 改包。基于 v0.1 观察定案 + v109 已验证的取数/点击口径：
+//   - 原栏 HPUI.HPUITabBar 保留在层级里（按钮对象继续当数据源 + 点击落点），
+//     但把它的渲染全关掉：backgroundColor 清空 + 全部子视图 hidden（_UIBarBackground、
+//     全宽 UIImageView、三个原按钮）。不设 bar.hidden——那是系统二级页隐藏信号，
+//     本插件只读它来同步自绘层显隐。
+//   - 自绘层挂在原栏的 superview 上、frame 与原栏一致：清透玻璃胶囊（v95 配方：
+//     UIGlassEffect Clear + interactive，回退 UltraThinMaterial）+ 独立透镜 +
+//     三个自绘槽位（双图交叉淡入 + 标签，透镜覆盖度逐帧驱动变色/放大）。
+//   - 点击/拖动结束一律以原按钮调 [bar didClickedWithButton: orig]，切页/重选刷新
+//     全走虎扑原生链；选中态只认 updateButtonWithButton:selected: 钩子报的轮次。
+//   - 深浅切换会整栏重建：钩子/同步定时器发现栏指针变了就整套重挂。
+//   - 角标兜底：周期扫原按钮子视图，非已知子视图出现即镜像红点 + 记日志。
+//   - 保留 HPSceneBridge 原样（文件后半段，逐字摘自 v0.1/v109，防场景清单包黑屏）。
+//   - 轻量事件日志 + 右缘「导出」按钮（只记 setup/重建/角标/选中异常）。
+// 纯运行时 swizzle，无 substrate 依赖。本文件按 MRC 编写：静态/全局对象一律 retain。
 
 #import <UIKit/UIKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
 
-#pragma mark - 日志核心
+#pragma mark - 轻量日志（只记关键事件，不再做全量 dump）
 
 static NSMutableString *gLog = nil;          // 进程内单例，永不释放（MRC 下刻意）
 static NSDate *gStart = nil;
@@ -25,7 +30,7 @@ static BOOL gWritePending = NO;
 static NSString *HSDocPath(void) {
     NSArray *dirs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
     NSString *base = dirs.count ? dirs[0] : NSTemporaryDirectory();
-    return [base stringByAppendingPathComponent:@"HPSelfDraw-observe.txt"];
+    return [base stringByAppendingPathComponent:@"HPSelfDraw-v0.2-log.txt"];
 }
 
 static void HSDWriteFileNow(void) {
@@ -45,7 +50,6 @@ static void HSDScheduleWrite(void) {
     });
 }
 
-// 所有观察输出走这里：带序号 + 相对启动秒数。禁止在钩子里做别的副作用。
 static void HSDLog(NSString *fmt, ...) {
     if (!gLog) return;
     va_list ap; va_start(ap, fmt);
@@ -55,12 +59,12 @@ static void HSDLog(NSString *fmt, ...) {
         double t = gStart ? [[NSDate date] timeIntervalSinceDate:gStart] : 0;
         [gLog appendFormat:@"[#%ld +%.2fs] %@\n", ++gSeq, t, msg];
     }
-    NSLog(@"[HPSD] %@", msg);
+    NSLog(@"[HPSD2] %@", msg);
     [msg release];
     HSDScheduleWrite();
 }
 
-#pragma mark - 工具（HPFindClass / HPGetObj 与 v109 同款）
+#pragma mark - 工具（HPFindClass / HPGetObj 与 v109/v0.1 同款）
 
 static Class HPFindClass(NSString *exact, NSString *contains, NSArray<NSString *> *excludes) {
     Class c = NSClassFromString(exact);
@@ -87,68 +91,423 @@ static id HPGetObj(id obj, NSString *selName) {
     return ((id (*)(id, SEL))objc_msgSend)(obj, s);
 }
 
-static NSInteger HPGetInt(id obj, NSString *selName, NSInteger dflt) {
-    SEL s = NSSelectorFromString(selName);
-    if (!obj || ![obj respondsToSelector:s]) return dflt;
-    return ((NSInteger (*)(id, SEL))objc_msgSend)(obj, s);
-}
-
-static NSString *HSDColorDesc(UIColor *c) {
-    if (!c) return @"nil";
-    CGFloat r = 0, g = 0, b = 0, a = 0;
-    if ([c getRed:&r green:&g blue:&b alpha:&a])
-        return [NSString stringWithFormat:@"rgba(%.2f,%.2f,%.2f,%.2f)", r, g, b, a];
-    return [c description];
-}
-
 static NSString *HSDFrameDesc(CGRect f) {
     return [NSString stringWithFormat:@"(%.1f,%.1f,%.1f,%.1f)", f.origin.x, f.origin.y, f.size.width, f.size.height];
 }
 
-#pragma mark - 类（安装时解析）
+#pragma mark - 类与全局状态
 
 static Class gSwiftBarCls = nil;   // _TtC4HPUI10HPUITabBar
 static Class gSwiftBtnCls = nil;   // _TtC4HPUI16HPUITabBarButton
-static Class gContainerCls = nil;  // *HPContainerTabBarViewController*
-static Class gObjcBarCls = nil;    // HPTabBar（旧 ObjC 栏，8.1.9 可能不存在）
 
-#pragma mark - Dump：视图树
+static UIView *gBar = nil;         // 当前原栏（assign：由层级持有，我们不持有）
+static UIView *gOverlay = nil;     // 自绘层根视图（retain 全局持有，另被 superview 持有）
+static NSMutableArray *gSlots = nil;   // HSDSlotView 数组（retain）
+static NSMutableArray *gSlotData = nil; // HSDSlotData 数组（retain）：原按钮 assign + 数据 retain
+static NSInteger gSelectedIndex = 0;
+static NSString *gBtnSig = nil;    // 原按钮指针序列签名（retain），变了即数据重读
+
+// 透镜动画状态（overlay 坐标系，x 为透镜中心）
+static CGFloat gLensX = 0, gLensV = 0, gLensTargetX = 0;
+static BOOL gAnimating = NO, gDragging = NO;
+static CGFloat gDragVelX = 0;      // 拖动瞬时速度（pt/s），用于拉伸
+
+#pragma mark - 槽位数据
+
+@interface HSDSlotData : NSObject
+@property (nonatomic, assign) UIView *origButton;
+@property (nonatomic, retain) UIImage *normalImage;
+@property (nonatomic, retain) UIImage *highlightImage;
+@property (nonatomic, retain) UIColor *normalColor;
+@property (nonatomic, retain) UIColor *highlightColor;
+@property (nonatomic, copy) NSString *title;
+@property (nonatomic, retain) UIFont *font;
+// 颜色分量缓存（按当前 trait 解析后填，lerp 用）
+@property (nonatomic, assign) CGFloat nR, nG, nB, nA, hR, hG, hB, hA;
+@property (nonatomic, assign) BOOL colorsOK;
+@end
+@implementation HSDSlotData
+- (void)dealloc {
+    [_normalImage release]; [_highlightImage release];
+    [_normalColor release]; [_highlightColor release];
+    [_title release]; [_font release];
+    [super dealloc];
+}
+@end
+
+#pragma mark - 槽位视图（纯显示，不吃触摸）
+
+@interface HSDSlotView : UIView
+@property (nonatomic, retain) UIView *content;       // 缩放组（图标+标签）
+@property (nonatomic, retain) UIImageView *iconN;    // 普通态图
+@property (nonatomic, retain) UIImageView *iconH;    // 高亮态图（叠在上面，alpha=t）
+@property (nonatomic, retain) UILabel *label;
+@property (nonatomic, retain) UIView *badgeDot;
+@property (nonatomic, assign) NSInteger index;
+@end
+@implementation HSDSlotView
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.userInteractionEnabled = NO;
+        _content = [[UIView alloc] initWithFrame:self.bounds];
+        _content.userInteractionEnabled = NO;
+        [self addSubview:_content];
+        _iconN = [[UIImageView alloc] initWithFrame:CGRectZero];
+        _iconN.contentMode = UIViewContentModeScaleAspectFit;
+        [_content addSubview:_iconN];
+        _iconH = [[UIImageView alloc] initWithFrame:CGRectZero];
+        _iconH.contentMode = UIViewContentModeScaleAspectFit;
+        _iconH.alpha = 0;
+        [_content addSubview:_iconH];
+        _label = [[UILabel alloc] initWithFrame:CGRectZero];
+        _label.textAlignment = NSTextAlignmentCenter;
+        [_content addSubview:_label];
+        _badgeDot = [[UIView alloc] initWithFrame:CGRectZero];
+        _badgeDot.backgroundColor = [UIColor redColor];
+        _badgeDot.hidden = YES;
+        _badgeDot.userInteractionEnabled = NO;
+        [self addSubview:_badgeDot];
+    }
+    return self;
+}
+- (void)dealloc {
+    [_content release]; [_iconN release]; [_iconH release];
+    [_label release]; [_badgeDot release];
+    [super dealloc];
+}
+@end
+
+#pragma mark - 前置声明
+
+static void HSDSetupBar(UIView *bar);
+static void HSDApplyCoverage(void);
+static void HSDStartSpringToIndex(NSInteger idx);
+static void HSDRouteTap(NSInteger idx);
+static void HSDRefreshColors(void);
+static void HSDScanBadges(void);
+static void HSDHideOriginalContent(UIView *bar);
+static UIWindow *HSDKeyWindow(void);
+static void HSDEnsureExportButton(void);
+
+#pragma mark - 自绘层根视图（吃触摸：点按 + 拖动透镜；胶囊外穿透）
+
+@interface HSDOverlayView : UIView
+@property (nonatomic, assign) CGPoint touchStart;
+@property (nonatomic, assign) CGFloat lensStartX;
+@property (nonatomic, assign) NSTimeInterval lastMoveT;
+@property (nonatomic, assign) CGFloat lastMoveX;
+@property (nonatomic, assign) BOOL moved;
+@end
+@implementation HSDOverlayView
+// 胶囊外区域不拦触摸（overlay 与原栏同 frame，栏外/胶囊外都要穿透给 App）
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *capsule = [self viewWithTag:2001];
+    if (!capsule || !CGRectContainsPoint(capsule.frame, point)) return nil;
+    return self;
+}
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    if (previousTraitCollection &&
+        previousTraitCollection.userInterfaceStyle != self.traitCollection.userInterfaceStyle) {
+        HSDRefreshColors();
+        HSDApplyCoverage();
+    }
+}
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    UITouch *t = touches.anyObject;
+    self.touchStart = [t locationInView:self];
+    self.lensStartX = gLensX;
+    self.lastMoveT = t.timestamp;
+    self.lastMoveX = self.touchStart.x;
+    self.moved = NO;
+    gDragVelX = 0;
+}
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    UITouch *t = touches.anyObject;
+    CGPoint p = [t locationInView:self];
+    if (!self.moved && hypot(p.x - self.touchStart.x, p.y - self.touchStart.y) > 8.0) {
+        self.moved = YES;
+        gDragging = YES;
+        gAnimating = NO; // 拖动接管，停弹簧
+    }
+    if (self.moved) {
+        NSTimeInterval dt = t.timestamp - self.lastMoveT;
+        if (dt > 0.001) gDragVelX = (p.x - self.lastMoveX) / (CGFloat)dt;
+        self.lastMoveT = t.timestamp;
+        self.lastMoveX = p.x;
+        gLensX = self.lensStartX + (p.x - self.touchStart.x);
+        HSDApplyCoverage(); // 内部做 clamp
+    }
+}
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    UITouch *t = touches.anyObject;
+    CGPoint p = [t locationInView:self];
+    if (self.moved) {
+        gDragging = NO;
+        // 落点取最近槽位：以结束点 x 找最近的槽位中心
+        NSInteger best = gSelectedIndex; CGFloat bestD = 1e9;
+        for (HSDSlotView *s in gSlots) {
+            CGFloat c = CGRectGetMidX(s.frame);
+            CGFloat d = fabs(p.x - c);
+            if (d < bestD) { bestD = d; best = s.index; }
+        }
+        HSDStartSpringToIndex(best);
+        HSDRouteTap(best);
+    } else {
+        for (HSDSlotView *s in gSlots) {
+            if (CGRectContainsPoint(s.frame, p)) {
+                HSDStartSpringToIndex(s.index);
+                HSDRouteTap(s.index);
+                break;
+            }
+        }
+    }
+    self.moved = NO;
+}
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    gDragging = NO;
+    self.moved = NO;
+    HSDStartSpringToIndex(gSelectedIndex); // 回到当前选中，不路由
+}
+@end
+
+#pragma mark - 玻璃（v95 清透胶囊配方 + v109 透镜填充口径）
+
+// 胶囊：UIGlassEffect Clear(style=1) + interactive；类不可用时回退 UltraThinMaterial。
+// 外壳（tag 1001 口径同 v95/v109）承投影，效果视图自身圆角裁剪 + 深色 0.5pt 淡白边。
+static UIView *HSDMakeCapsule(void) {
+    UIVisualEffect *fx = nil;
+    Class glassCls = NSClassFromString(@"UIGlassEffect");
+    if (glassCls && [glassCls respondsToSelector:@selector(effectWithStyle:)]) {
+        fx = ((id (*)(id, SEL, NSInteger))objc_msgSend)(glassCls, @selector(effectWithStyle:), 1); // Clear
+        if (fx && [fx respondsToSelector:@selector(setInteractive:)])
+            ((void (*)(id, SEL, BOOL))objc_msgSend)(fx, @selector(setInteractive:), YES);
+    }
+    if (!fx) fx = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
+    UIVisualEffectView *v = [[UIVisualEffectView alloc] initWithEffect:fx];
+    v.userInteractionEnabled = NO;
+    v.layer.masksToBounds = YES;
+    UIView *shell = [[UIView alloc] initWithFrame:CGRectZero];
+    shell.backgroundColor = [UIColor clearColor];
+    shell.userInteractionEnabled = NO;
+    shell.tag = 2001;
+    [shell addSubview:v];
+    [v release];
+    return shell;
+}
+
+static void HSDSetCapsuleFrame(UIView *shell, CGRect f) {
+    shell.frame = f;
+    UIView *fx = shell.subviews.firstObject;
+    fx.frame = shell.bounds;
+    fx.layer.cornerRadius = f.size.height / 2;
+    BOOL dark = shell.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    fx.layer.borderWidth = dark ? 0.5 : 0.0;
+    fx.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.18].CGColor;
+    CALayer *l = shell.layer;
+    l.shadowColor = [UIColor blackColor].CGColor;
+    l.shadowOpacity = 0.22;
+    l.shadowRadius = 14;
+    l.shadowOffset = CGSizeMake(0, 5);
+    l.shadowPath = [UIBezierPath bezierPathWithRoundedRect:shell.bounds
+                                              cornerRadius:shell.bounds.size.height / 2].CGPath;
+}
+
+// 透镜：UltraThinMaterial 模糊 + 轻填充（浅 黑8% / 深 白18%，v109 透镜填充口径）+ 描边高光。
+static UIVisualEffectView *HSDMakeLens(void) {
+    UIVisualEffectView *v = [[UIVisualEffectView alloc] initWithEffect:
+        [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
+    v.userInteractionEnabled = NO;
+    v.layer.masksToBounds = YES;
+    v.contentView.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *tc) {
+        return tc.userInterfaceStyle == UIUserInterfaceStyleDark
+            ? [UIColor colorWithWhite:1.0 alpha:0.18]
+            : [UIColor colorWithWhite:0.0 alpha:0.08];
+    }];
+    v.layer.borderWidth = 0.5;
+    v.layer.borderColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *tc) {
+        return tc.userInterfaceStyle == UIUserInterfaceStyleDark
+            ? [UIColor colorWithWhite:1.0 alpha:0.25]
+            : [UIColor colorWithWhite:1.0 alpha:0.55];
+    }].CGColor;
+    return v;
+}
+
+#pragma mark - 几何（全部从原栏实际 frame 算，不写死机型数值）
+
+// 胶囊几何：横向内缩 12、高 58（v109 定版规格）、纵向对齐原按钮行中心并夹进栏内。
+static CGRect HSDCapsuleRect(UIView *bar, NSArray *btns) {
+    CGRect b = bar.bounds;
+    CGFloat rowMidY = 24.5; // 兜底：按钮行 49 高时的中心
+    if (btns.count) {
+        CGRect u = CGRectNull;
+        for (UIView *btn in btns) {
+            CGRect f = [bar convertRect:btn.bounds fromView:btn];
+            u = CGRectIsNull(u) ? f : CGRectUnion(u, f);
+        }
+        if (!CGRectIsNull(u)) rowMidY = CGRectGetMidY(u);
+    }
+    CGFloat capH = 58.0;
+    CGFloat capY = rowMidY - capH / 2;
+    if (capY < 2) capY = 2;
+    if (capY + capH > b.size.height - 4) capY = b.size.height - 4 - capH;
+    return CGRectMake(12, capY, b.size.width - 24, capH);
+}
+
+static CGFloat HSDSlotWidth(void) {
+    UIView *capsule = [gOverlay viewWithTag:2001];
+    if (!capsule || gSlots.count == 0) return 0;
+    return (capsule.bounds.size.width - 12) / (CGFloat)gSlots.count; // 胶囊内左右各 6 内边距
+}
+
+static CGFloat HSDSlotCenterX(NSInteger idx) {
+    UIView *capsule = [gOverlay viewWithTag:2001];
+    if (!capsule) return 0;
+    return capsule.frame.origin.x + 6 + HSDSlotWidth() * ((CGFloat)idx + 0.5);
+}
+
+static CGRect HSDLensRestFrame(NSInteger idx) {
+    UIView *capsule = [gOverlay viewWithTag:2001];
+    CGFloat slotW = HSDSlotWidth();
+    CGFloat h = capsule ? capsule.bounds.size.height - 12 : 46;
+    CGFloat cx = HSDSlotCenterX(idx);
+    return CGRectMake(cx - (slotW - 10) / 2, capsule ? capsule.frame.origin.y + 6 : 6, slotW - 10, h);
+}
+
+#pragma mark - 覆盖度（透镜位置 → 每槽变色/放大，逐帧调用）
+
+static CGFloat HSDClampLensX(CGFloat x) {
+    if (gSlots.count == 0) return x;
+    CGFloat lo = HSDSlotCenterX(0), hi = HSDSlotCenterX((NSInteger)gSlots.count - 1);
+    if (x < lo) x = lo;
+    if (x > hi) x = hi;
+    return x;
+}
+
+static void HSDApplyCoverage(void) {
+    if (!gOverlay || gSlots.count == 0) return;
+    gLensX = HSDClampLensX(gLensX);
+    // 透镜拉伸：拖动看瞬时速度、弹簧看弹簧速度，取大者；上限 +30%
+    CGFloat speed = gDragging ? fabs(gDragVelX) : fabs(gLensV);
+    CGFloat stretch = MIN(speed / 2500.0, 0.30);
+    UIView *capsule = [gOverlay viewWithTag:2001];
+    UIVisualEffectView *lens = (UIVisualEffectView *)[gOverlay viewWithTag:2002];
+    if (capsule && lens) {
+        CGRect rest = HSDLensRestFrame(0);
+        CGFloat w = rest.size.width * (1.0 + stretch);
+        lens.frame = CGRectMake(gLensX - w / 2, rest.origin.y, w, rest.size.height);
+        lens.layer.cornerRadius = rest.size.height / 2;
+    }
+    CGFloat slotW = HSDSlotWidth();
+    for (NSUInteger i = 0; i < gSlots.count; i++) {
+        HSDSlotView *s = gSlots[i];
+        HSDSlotData *d = (i < gSlotData.count) ? gSlotData[i] : nil;
+        CGFloat cx = CGRectGetMidX(s.frame);
+        CGFloat t = 1.0 - fabs(cx - gLensX) / (slotW > 0 ? slotW : 1);
+        if (t < 0) t = 0; if (t > 1) t = 1;
+        s.iconH.alpha = t;
+        s.iconN.alpha = 1.0;
+        if (d && d.colorsOK) {
+            s.label.textColor = [UIColor colorWithRed:d.nR + (d.hR - d.nR) * t
+                                                  green:d.nG + (d.hG - d.nG) * t
+                                                   blue:d.nB + (d.hB - d.nB) * t
+                                                  alpha:d.nA + (d.hA - d.nA) * t];
+        }
+        CGFloat scale = 1.0 + 0.18 * t;
+        s.content.transform = CGAffineTransformMakeScale(scale, scale);
+    }
+}
+
+#pragma mark - 弹簧动画（CADisplayLink 驱动，覆盖度在 tick 里逐帧刷）
+
+@interface HSDAnimDriver : NSObject
+@property (nonatomic, retain) CADisplayLink *link;
+@property (nonatomic, assign) NSTimeInterval lastT;
+- (void)tick:(CADisplayLink *)link;
+- (void)ensureRunning;
+- (void)stop;
+@end
+
+static HSDAnimDriver *gDriver = nil; // 单例，永不释放
+
+@implementation HSDAnimDriver
+- (void)ensureRunning {
+    if (self.link) return;
+    self.lastT = 0;
+    self.link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
+    [self.link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+}
+- (void)stop {
+    [self.link invalidate];
+    self.link = nil;
+    gAnimating = NO;
+}
+- (void)tick:(CADisplayLink *)link {
+    NSTimeInterval now = link.timestamp;
+    NSTimeInterval dt = self.lastT > 0 ? now - self.lastT : 0.016;
+    self.lastT = now;
+    if (dt > 0.05) dt = 0.05;
+    if (dt <= 0) dt = 0.016;
+    // 欠阻尼弹簧：k=170, c=24（略带回弹的液体感）
+    CGFloat k = 170.0, c = 24.0;
+    CGFloat a = k * (gLensTargetX - gLensX) - c * gLensV;
+    gLensV += a * (CGFloat)dt;
+    gLensX += gLensV * (CGFloat)dt;
+    HSDApplyCoverage();
+    if (fabs(gLensTargetX - gLensX) < 0.3 && fabs(gLensV) < 5.0) {
+        gLensX = gLensTargetX;
+        gLensV = 0;
+        HSDApplyCoverage();
+        [self stop];
+    }
+}
+- (void)dealloc { [_link release]; [super dealloc]; }
+@end
+
+static void HSDStartSpringToIndex(NSInteger idx) {
+    if (gSlots.count == 0) return;
+    if (idx < 0) idx = 0;
+    if (idx >= (NSInteger)gSlots.count) idx = (NSInteger)gSlots.count - 1;
+    gLensTargetX = HSDSlotCenterX(idx);
+    gAnimating = YES;
+    if (!gDriver) gDriver = [[HSDAnimDriver alloc] init]; // 永不释放
+    [gDriver ensureRunning];
+}
+
+#pragma mark - 点击路由（唯一入口：以原按钮调原栏 didClickedWithButton:）
+
+static void HSDRouteTap(NSInteger idx) {
+    if (!gBar || idx < 0 || idx >= (NSInteger)gSlotData.count) return;
+    UIView *orig = ((HSDSlotData *)gSlotData[idx]).origButton;
+    if (!orig) return;
+    SEL sel = @selector(didClickedWithButton:);
+    if ([gBar respondsToSelector:sel])
+        ((void (*)(id, SEL, id))objc_msgSend)(gBar, sel, orig);
+    else
+        HSDLog(@"ANOMALY route: bar %p does not respond to didClickedWithButton:", (void *)gBar);
+}
+
+#pragma mark - 原栏处理（藏渲染、留对象）
+
+static void HSDHideOriginalContent(UIView *bar) {
+    if (!bar) return;
+    bar.backgroundColor = [UIColor clearColor];
+    for (UIView *v in bar.subviews) v.hidden = YES;
+}
+
+// 原按钮签名（指针序列）——深浅重建换按钮、栏内重排都靠它发现
+static NSString *HSDButtonsSignature(NSArray *btns) {
+    NSMutableString *sig = [NSMutableString string];
+    for (UIView *b in btns) [sig appendFormat:@"%p;", (void *)b];
+    return sig;
+}
 
 static void HSDCollectViews(UIView *root, Class cls, NSMutableArray *out) {
     if (!root) return;
     if (cls && [root isKindOfClass:cls]) [out addObject:root];
     for (UIView *v in root.subviews) HSDCollectViews(v, cls, out);
 }
-
-// 通用递归 dump：类名/frame（相对 root）/hidden/alpha/背景色；UILabel 带文字、UIImageView 带图尺寸；
-// 类名含 Platter/Lens/Glass/Badge/TabBar/Button 的行加 >>> 标记（沿用根目录 HPGlassBar.m 诊断版做法）。
-static void HSDDumpView(UIView *v, UIView *root, int depth, NSMutableString *out, int *lines) {
-    if (*lines > 700 || depth > 14) return;
-    (*lines)++;
-    NSMutableString *ind = [NSMutableString string];
-    for (int i = 0; i < depth; i++) [ind appendString:@"  "];
-    NSString *cls = NSStringFromClass([v class]);
-    NSString *mark = ([cls containsString:@"Platter"] || [cls containsString:@"Lens"] ||
-                      [cls containsString:@"Glass"] || [cls containsString:@"Badge"] ||
-                      [cls containsString:@"TabBar"] || [cls containsString:@"Button"]) ? @">>> " : @"";
-    CGRect f = (v == root) ? v.frame : [v convertRect:v.bounds toView:root];
-    NSMutableString *extra = [NSMutableString string];
-    if ([v isKindOfClass:[UILabel class]]) {
-        NSString *t = [(UILabel *)v text];
-        [extra appendFormat:@" text=%@", t ? [NSString stringWithFormat:@"\"%@\"", t] : @"nil"];
-    }
-    if ([v isKindOfClass:[UIImageView class]]) {
-        UIImage *im = [(UIImageView *)v image];
-        [extra appendFormat:@" img=%@", im ? [NSString stringWithFormat:@"%.0fx%.0f", im.size.width, im.size.height] : @"nil"];
-    }
-    if ([v isKindOfClass:[UIControl class]])
-        [extra appendFormat:@" ctrl(en=%d,sel=%d)", [(UIControl *)v isEnabled], [(UIControl *)v isSelected]];
-    [out appendFormat:@"%@%@%@ f=%@ hidden=%d a=%.2f bg=%@%@\n", ind, mark, cls,
-        HSDFrameDesc(f), v.hidden, v.alpha, HSDColorDesc(v.backgroundColor), extra];
-    for (UIView *s in v.subviews) HSDDumpView(s, root, depth + 1, out, lines);
-}
-
-#pragma mark - Dump：按钮（点击入口 + 角标/红点源头）
 
 static NSArray *HSDSortedButtons(UIView *bar) {
     NSMutableArray *all = [NSMutableArray array];
@@ -161,104 +520,214 @@ static NSArray *HSDSortedButtons(UIView *bar) {
     return all;
 }
 
-static NSInteger HSDIndexOfButton(UIView *bar, UIView *btn) {
-    if (!bar || !btn) return -1;
-    NSArray *btns = HSDSortedButtons(bar);
-    NSUInteger i = [btns indexOfObject:btn];
-    return i == NSNotFound ? -1 : (NSInteger)i;
+// 当前 trait 下解析颜色分量（lerp 用；解析不了就退回交叉淡入由 colorsOK=NO 标记，标签色走二值）
+static void HSDResolveColors(HSDSlotData *d, UITraitCollection *traits) {
+    d.colorsOK = NO;
+    if (!d.normalColor || !d.highlightColor) return;
+    UIColor *nc = [d.normalColor resolvedColorWithTraitCollection:traits];
+    UIColor *hc = [d.highlightColor resolvedColorWithTraitCollection:traits];
+    CGFloat nr, ng, nb, na, hr, hg, hb, ha;
+    if ([nc getRed:&nr green:&ng blue:&nb alpha:&na] && [hc getRed:&hr green:&hg blue:&hb alpha:&ha]) {
+        d.nR = nr; d.nG = ng; d.nB = nb; d.nA = na;
+        d.hR = hr; d.hG = hg; d.hB = hb; d.hA = ha;
+        d.colorsOK = YES;
+    }
 }
 
-static void HSDDumpButton(UIView *bar, UIView *btn, NSInteger idx) {
-    HSDLog(@"  BTN[%ld] %@ ptr=%p f=%@ hidden=%d a=%.2f", (long)idx,
-           NSStringFromClass([btn class]), (void *)btn,
-           HSDFrameDesc([bar convertRect:btn.bounds fromView:btn]), btn.hidden, btn.alpha);
-    // v109 已知的取数口（标题/两态图/两态色/子视图属性）——只读
-    HSDLog(@"    title=%@ normalImage=%@ hightlightImage=%@ normalColor=%@ highlightColor=%@",
-           HPGetObj(btn, @"title"), HPGetObj(btn, @"normalImage"), HPGetObj(btn, @"hightlightImage"),
-           HPGetObj(btn, @"normalTitleColor"), HPGetObj(btn, @"highlightTitleColor"));
-    HSDLog(@"    label=%@ tabImageView=%@ tabImageBorderView=%@",
-           HPGetObj(btn, @"label"), HPGetObj(btn, @"tabImageView"), HPGetObj(btn, @"tabImageBorderView"));
-    // UIControl 的 target/action（若按钮根本不是 UIControl，这里会明说）
-    if ([btn isKindOfClass:[UIControl class]]) {
-        UIControl *c = (UIControl *)btn;
-        for (id tgt in [c allTargets]) {
-            NSArray *acts = [c actionsForTarget:tgt forControlEvent:UIControlEventTouchUpInside];
-            NSArray *actsDown = [c actionsForTarget:tgt forControlEvent:UIControlEventTouchDown];
-            HSDLog(@"    ctrl target=%@ actionsUpInside=%@ actionsDown=%@", tgt, acts, actsDown);
+static void HSDRefreshColors(void) {
+    if (!gOverlay) return;
+    for (HSDSlotData *d in gSlotData) HSDResolveColors(d, gOverlay.traitCollection);
+}
+
+// 从原按钮读数据（v0.1/v109 定案的取数口）
+static void HSDLoadSlotData(NSArray *btns) {
+    [gSlotData release];
+    gSlotData = [[NSMutableArray alloc] init];
+    for (UIView *btn in btns) {
+        HSDSlotData *d = [[HSDSlotData alloc] init];
+        d.origButton = btn;
+        d.normalImage = HPGetObj(btn, @"normalImage");
+        d.highlightImage = HPGetObj(btn, @"hightlightImage");
+        d.normalColor = HPGetObj(btn, @"normalTitleColor");
+        d.highlightColor = HPGetObj(btn, @"highlightTitleColor");
+        d.title = HPGetObj(btn, @"title");
+        UIView *oLabel = HPGetObj(btn, @"label");
+        if (!oLabel) oLabel = HPGetObj(btn, @"titleLabel");
+        if ([oLabel isKindOfClass:[UILabel class]]) d.font = [(UILabel *)oLabel font];
+        [gSlotData addObject:d];
+        [d release];
+    }
+}
+
+// 容器当前选中（沿响应链找 UITabBarController；找不到回退到已知的 gSelectedIndex）
+static NSInteger HSDQuerySelectedIndex(UIView *bar) {
+    UIResponder *r = bar;
+    while (r) {
+        if ([r isKindOfClass:[UITabBarController class]])
+            return ((UITabBarController *)r).selectedIndex;
+        r = [r nextResponder];
+    }
+    return gSelectedIndex;
+}
+
+#pragma mark - 角标兜底扫描
+
+static NSMutableDictionary *gBadgeSeen = nil; // "idx|class|frame" -> 已记录标记（retain，全局）
+
+static void HSDScanBadges(void) {
+    if (!gBar || gSlotData.count == 0 || gSlots.count == 0) return;
+    if (!gBadgeSeen) gBadgeSeen = [[NSMutableDictionary alloc] init]; // 永不释放
+    for (NSUInteger i = 0; i < gSlotData.count && i < gSlots.count; i++) {
+        UIView *orig = ((HSDSlotData *)gSlotData[i]).origButton;
+        HSDSlotView *slot = gSlots[i];
+        if (!orig) { slot.badgeDot.hidden = YES; continue; }
+        UIView *oIcon = HPGetObj(orig, @"tabImageView");
+        UIView *oLabel = HPGetObj(orig, @"label");
+        UIView *oBorder = HPGetObj(orig, @"tabImageBorderView");
+        UIView *found = nil;
+        for (UIView *sub in orig.subviews) {
+            if (sub == oIcon || sub == oLabel || sub == oBorder) continue;
+            if (sub.hidden || sub.alpha < 0.01) continue;
+            if (sub.frame.size.width < 2 || sub.frame.size.height < 2) continue;
+            found = sub; break;
         }
-        if ([c allTargets].count == 0) HSDLog(@"    ctrl: no targets (not target-action driven)");
-    } else {
-        HSDLog(@"    not a UIControl");
-    }
-    // 手势识别器：类名 + 尽量挖 target/action（私有结构，@try 包住，挖不到就记原始对象）
-    for (UIGestureRecognizer *gr in btn.gestureRecognizers) {
-        NSMutableString *gd = [NSMutableString stringWithFormat:@"    gesture %@ enabled=%d", NSStringFromClass([gr class]), gr.enabled];
-        @try {
-            id targets = [gr valueForKey:@"targets"];
-            for (id t in targets) {
-                @try {
-                    id tgt = [t valueForKey:@"target"];
-                    id act = [t valueForKey:@"action"];
-                    [gd appendFormat:@" [target=%@ action=%@]", tgt, act];
-                } @catch (NSException *e) { [gd appendFormat:@" [target introspect failed]"]; }
-            }
-            if (!targets) [gd appendString:@" [targets=nil]"];
-        } @catch (NSException *e) { [gd appendString:@" [targets KVC failed]"]; }
-        HSDLog(@"%@", gd);
-    }
-    if (btn.gestureRecognizers.count == 0) HSDLog(@"    gestures: none");
-    // 子树全量（角标/红点就藏在这里：小尺寸、非 label/image/border 的可见子视图）
-    NSMutableString *tree = [NSMutableString string];
-    int lines = 0;
-    HSDDumpView(btn, btn, 0, tree, &lines);
-    HSDLog(@"    subtree (%d lines):\n%@", lines, tree);
-}
-
-#pragma mark - Dump：VC 树 / items / 全量
-
-static void HSDDumpVC(UIViewController *vc, int depth, NSMutableString *out, int *lines) {
-    if (!vc || *lines > 200 || depth > 10) return;
-    (*lines)++;
-    NSMutableString *ind = [NSMutableString string];
-    for (int i = 0; i < depth; i++) [ind appendString:@"  "];
-    NSString *mark = [vc isKindOfClass:[UITabBarController class]] ? @">>> " : @"";
-    [out appendFormat:@"%@%@%@ hidesBottomBarWhenPushed=%d\n", ind, mark,
-        NSStringFromClass([vc class]), vc.hidesBottomBarWhenPushed];
-    if ([vc isKindOfClass:[UITabBarController class]]) {
-        UITabBarController *tbc = (UITabBarController *)vc;
-        [out appendFormat:@"%@  TBC selectedIndex=%ld viewControllers=%lu tabBar=%p delegate=%@\n", ind,
-            (long)tbc.selectedIndex, (unsigned long)tbc.viewControllers.count,
-            (void *)tbc.tabBar, NSStringFromClass([tbc.delegate class])];
-    }
-    if ([vc isKindOfClass:[UINavigationController class]]) {
-        UINavigationController *nav = (UINavigationController *)vc;
-        [out appendFormat:@"%@  NAV stack=%lu top=%@\n", ind,
-            (unsigned long)nav.viewControllers.count, NSStringFromClass([nav.topViewController class])];
-    }
-    for (UIViewController *ch in vc.childViewControllers) HSDDumpVC(ch, depth + 1, out, lines);
-    if (vc.presentedViewController) HSDDumpVC(vc.presentedViewController, depth + 1, out, lines);
-}
-
-static void HSDDumpItems(UITabBar *bar) {
-    if (!bar) return;
-    NSArray *items = nil;
-    @try { items = bar.items; } @catch (NSException *e) { }
-    HSDLog(@"  items count=%lu selectedItem=%p", (unsigned long)items.count, (void *)bar.selectedItem);
-    NSUInteger i = 0;
-    for (UITabBarItem *it in items) {
-        HSDLog(@"    item[%lu] ptr=%p title=%@ image=%@ selectedImage=%@ badge=%@%@",
-               (unsigned long)i, (void *)it, it.title ? [NSString stringWithFormat:@"\"%@\"", it.title] : @"nil",
-               it.image ? [NSString stringWithFormat:@"%.0fx%.0f", it.image.size.width, it.image.size.height] : @"nil",
-               it.selectedImage ? @"set" : @"nil", it.badgeValue ?: @"nil",
-               it == bar.selectedItem ? @" <== selectedItem" : @"");
-        i++;
-    }
-    HSDLog(@"  bar.delegate=%@ (%p)", NSStringFromClass([bar.delegate class]), (void *)bar.delegate);
-    if ([bar respondsToSelector:@selector(backgroundView)]) {
-        UIView *bg = HPGetObj(bar, @"backgroundView");
-        HSDLog(@"  backgroundView=%@ ptr=%p hidden=%d", NSStringFromClass([bg class]), (void *)bg, bg ? bg.hidden : -1);
+        if (!found) { slot.badgeDot.hidden = YES; continue; }
+        // 相对位置镜像：原按钮内中心比例 → 自绘槽内同比例位置；点径夹在 6..14
+        CGFloat relX = orig.bounds.size.width > 0 ? CGRectGetMidX(found.frame) / orig.bounds.size.width : 1;
+        CGFloat relY = orig.bounds.size.height > 0 ? CGRectGetMidY(found.frame) / orig.bounds.size.height : 0;
+        CGFloat dia = MAX(6.0, MIN(14.0, MAX(found.frame.size.width, found.frame.size.height)));
+        slot.badgeDot.frame = CGRectMake(relX * slot.bounds.size.width - dia / 2,
+                                         relY * slot.bounds.size.height - dia / 2, dia, dia);
+        slot.badgeDot.layer.cornerRadius = dia / 2;
+        slot.badgeDot.backgroundColor = found.backgroundColor ?: [UIColor redColor];
+        slot.badgeDot.hidden = NO;
+        NSString *key = [NSString stringWithFormat:@"%lu|%@|%@", (unsigned long)i,
+                         NSStringFromClass([found class]), HSDFrameDesc(found.frame)];
+        if (!gBadgeSeen[key]) {
+            gBadgeSeen[key] = @YES;
+            HSDLog(@"BADGE mirror: idx=%lu class=%@ frame=%@ -> dot %@", (unsigned long)i,
+                   NSStringFromClass([found class]), HSDFrameDesc(found.frame),
+                   HSDFrameDesc(slot.badgeDot.frame));
+        }
     }
 }
+
+#pragma mark - Setup（新栏出现/重建时整套重挂）
+
+static BOOL gInSetup = NO;
+
+static void HSDTeardownOverlay(void) {
+    if (gDriver) [gDriver stop];
+    gAnimating = NO; gDragging = NO;
+    [gOverlay removeFromSuperview];
+    [gOverlay release]; gOverlay = nil;
+    [gSlots release]; gSlots = nil;
+    [gSlotData release]; gSlotData = nil;
+    [gBtnSig release]; gBtnSig = nil;
+}
+
+static void HSDSetupBar(UIView *bar) {
+    if (!bar || gInSetup) return;
+    if (!bar.superview) return; // 还没上屏，等下一轮
+    gInSetup = YES;
+    BOOL isRebuild = (gBar != nil && gBar != bar);
+    HSDTeardownOverlay();
+    gBar = bar;
+
+    NSArray *btns = HSDSortedButtons(bar);
+    if (btns.count == 0) {
+        HSDLog(@"SETUP bar=%p: no buttons found yet, will retry", (void *)bar);
+        gBar = nil; // 不认这根栏，定时器下一轮重试
+        gInSetup = NO;
+        return;
+    }
+    HSDLoadSlotData(btns);
+    gBtnSig = [HSDButtonsSignature(btns) retain];
+
+    // 自绘层：与原栏同 frame，挂在原栏 superview 里、压在原栏之上
+    HSDOverlayView *ov = [[HSDOverlayView alloc] initWithFrame:bar.frame];
+    ov.backgroundColor = [UIColor clearColor];
+    ov.clipsToBounds = NO;
+    [bar.superview insertSubview:ov aboveSubview:bar];
+    gOverlay = [ov retain];
+    [ov release];
+
+    UIView *capsule = HSDMakeCapsule();
+    CGRect capRect = HSDCapsuleRect(bar, btns);
+    [ov addSubview:capsule];
+    HSDSetCapsuleFrame(capsule, capRect);
+    [capsule release];
+
+    UIVisualEffectView *lens = HSDMakeLens();
+    lens.tag = 2002;
+    [ov addSubview:lens];
+    [lens release];
+
+    // 槽位：胶囊内左右各 6 内边距，等分
+    gSlots = [[NSMutableArray alloc] init];
+    CGFloat slotW = HSDSlotWidth();
+    CGFloat capH = capRect.size.height;
+    for (NSUInteger i = 0; i < btns.count; i++) {
+        HSDSlotData *d = gSlotData[i];
+        HSDSlotView *s = [[HSDSlotView alloc] initWithFrame:
+            CGRectMake(capRect.origin.x + 6 + slotW * (CGFloat)i, capRect.origin.y, slotW, capH)];
+        s.index = (NSInteger)i;
+        s.content.frame = s.bounds;
+        // 内容规格（状态选择）：图标 24x24 居中、y=7；标签 y=33、高 14——按原按钮
+        // 49 高内 图标 y≈2.7/h24、标签 y≈32.3/h14.3 的比例放大到 58 高槽位。
+        s.iconN.frame = CGRectMake((slotW - 24) / 2, 7, 24, 24);
+        s.iconH.frame = s.iconN.frame;
+        s.iconN.image = d.normalImage;
+        s.iconH.image = d.highlightImage ?: d.normalImage;
+        s.label.frame = CGRectMake(0, 33, slotW, 14);
+        s.label.text = d.title;
+        s.label.font = d.font ?: [UIFont systemFontOfSize:10.5];
+        s.label.hidden = (d.title.length == 0);
+        [ov addSubview:s];
+        [gSlots addObject:s];
+        [s release];
+    }
+
+    HSDHideOriginalContent(bar);
+    HSDRefreshColors();
+
+    NSInteger sel = HSDQuerySelectedIndex(bar);
+    if (sel < 0 || sel >= (NSInteger)gSlots.count) sel = 0;
+    gSelectedIndex = sel;
+    gLensX = HSDSlotCenterX(sel);
+    gLensV = 0;
+    gLensTargetX = gLensX;
+    HSDApplyCoverage();
+    ov.hidden = bar.hidden; // 与系统隐藏信号对齐
+    HSDLog(@"SETUP %@bar=%p btns=%lu sel=%ld cap=%@",
+           isRebuild ? @"REBUILD " : @"", (void *)bar,
+           (unsigned long)btns.count, (long)sel, HSDFrameDesc(capRect));
+    HSDScanBadges();
+    gInSetup = NO;
+}
+
+// 栏没换、按钮集合换了（栏内重排/换按钮）：只重读数据重建槽位
+static void HSDRefreshIfButtonsChanged(void) {
+    if (!gBar || gInSetup) return;
+    NSArray *btns = HSDSortedButtons(gBar);
+    if (btns.count == 0) return;
+    NSString *sig = HSDButtonsSignature(btns);
+    if (gBtnSig && [sig isEqualToString:gBtnSig]) return;
+    HSDLog(@"SETUP buttons changed on same bar %p, re-setup", (void *)gBar);
+    UIView *bar = gBar;
+    gBar = nil; // 让 HSDSetupBar 不算作 REBUILD 误报……仍走整套重挂最稳
+    HSDSetupBar(bar);
+}
+
+#pragma mark - 同步定时器（0.2s：发现新栏 / 同步 hidden 与 frame / 角标与按钮签名 1s 一查）
+
+@interface HSDSyncTimer : NSObject
+@property (nonatomic, retain) NSTimer *timer;
+@property (nonatomic, assign) NSInteger tickCount;
+- (void)tick:(NSTimer *)t;
+@end
+
+static HSDSyncTimer *gSync = nil; // 单例，永不释放
 
 static UIWindow *HSDKeyWindow(void) {
     UIWindow *kw = nil;
@@ -267,65 +736,36 @@ static UIWindow *HSDKeyWindow(void) {
     return kw;
 }
 
-static void HSDEnsureExportButton(void); // 前置声明，定义在导出按钮一节
-
-static void HSDDumpAll(NSString *reason) {
-    HSDLog(@"==== DUMP reason=%@ ====", reason);
-    UIApplication *app = [UIApplication sharedApplication];
-    HSDLog(@"windows=%lu keyWindow=%p", (unsigned long)app.windows.count, (void *)HSDKeyWindow());
-    for (UIWindow *w in app.windows)
-        HSDLog(@"  win %@ ptr=%p f=%@ hidden=%d level=%.1f rootVC=%@", NSStringFromClass([w class]),
-               (void *)w, HSDFrameDesc(w.frame), w.hidden, w.windowLevel,
-               NSStringFromClass([w.rootViewController class]));
-
-    UIWindow *kw = HSDKeyWindow();
-    if (!kw) { HSDLog(@"no key window yet"); return; }
-
-    // VC 树
-    NSMutableString *vcs = [NSMutableString string];
-    int vl = 0;
-    HSDDumpVC(kw.rootViewController, 0, vcs, &vl);
-    HSDLog(@"VC tree:\n%@", vcs);
-
-    // 找底栏：优先 Swift 真底栏类，其次一切 UITabBar
-    NSMutableArray *bars = [NSMutableArray array];
-    if (gSwiftBarCls) HSDCollectViews(kw, gSwiftBarCls, bars);
-    if (bars.count == 0) HSDCollectViews(kw, [UITabBar class], bars);
-    HSDLog(@"tabBars found=%lu", (unsigned long)bars.count);
-    for (UIView *bar in bars) {
-        HSDLog(@"BAR %@ ptr=%p f=%@ hidden=%d a=%.2f superview=%@", NSStringFromClass([bar class]),
-               (void *)bar, HSDFrameDesc(bar.frame), bar.hidden, bar.alpha,
-               NSStringFromClass([bar.superview class]));
-        if ([bar isKindOfClass:[UITabBar class]]) HSDDumpItems((UITabBar *)bar);
-        // 全树
-        NSMutableString *tree = [NSMutableString string];
-        int lines = 0;
-        HSDDumpView(bar, bar, 0, tree, &lines);
-        HSDLog(@"bar tree (%d lines):\n%@", lines, tree);
-        // 有没有系统选择盘
-        NSMutableArray *platters = [NSMutableArray array];
-        HSDCollectViews(bar, NSClassFromString(@"_UITabBarItemPlatterView"), platters);
-        HSDLog(@"_UITabBarItemPlatterView count=%lu", (unsigned long)platters.count);
-        for (UIView *p in platters)
-            HSDLog(@"  platter ptr=%p f=%@ hidden=%d", (void *)p,
-                   HSDFrameDesc([bar convertRect:p.bounds fromView:p]), p.hidden);
-        // 按钮逐个深挖
-        NSArray *btns = HSDSortedButtons(bar);
-        HSDLog(@"HPUITabBarButton count=%lu", (unsigned long)btns.count);
-        for (NSUInteger i = 0; i < btns.count; i++) HSDDumpButton(bar, btns[i], (NSInteger)i);
+static UIView *HSDFindCurrentBar(void) {
+    if (!gSwiftBarCls) return nil;
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        NSMutableArray *bars = [NSMutableArray array];
+        HSDCollectViews(w, gSwiftBarCls, bars);
+        for (UIView *b in bars) if (b.superview) return b;
     }
-    HSDLog(@"==== DUMP END (%@) ====", reason);
-    HSDEnsureExportButton();
-    HSDWriteFileNow();
+    return nil;
 }
 
-static void HSDScheduleDump(NSString *reason, double delay) {
-    NSString *r = [reason copy];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{ HSDDumpAll(r); [r release]; });
+@implementation HSDSyncTimer
+- (void)tick:(NSTimer *)t {
+    (void)t;
+    self.tickCount++;
+    UIView *cur = HSDFindCurrentBar();
+    if (cur && cur != gBar) { HSDSetupBar(cur); return; }
+    if (!gBar || !gOverlay) return;
+    // frame / hidden 同步（系统只翻 hidden；frame 恒定但仍逐轮对齐，零成本兜底）
+    if (!CGRectEqualToRect(gOverlay.frame, gBar.frame)) gOverlay.frame = gBar.frame;
+    if (gOverlay.hidden != gBar.hidden) gOverlay.hidden = gBar.hidden;
+    if (self.tickCount % 5 == 0) { // ≈1s
+        HSDRefreshIfButtonsChanged();
+        HSDScanBadges();
+        HSDEnsureExportButton();
+    }
 }
+- (void)dealloc { [_timer release]; [super dealloc]; }
+@end
 
-#pragma mark - 导出按钮（唯一新增 UI）
+#pragma mark - 导出按钮（与 v0.1 同款：plain UIButton 挂 key window，点它复制日志）
 
 @interface HPSDExportHandler : NSObject
 @property (nonatomic, assign) UIButton *btn;
@@ -346,17 +786,13 @@ static HPSDExportHandler *gExportHandler = nil;
                    dispatch_get_main_queue(), ^{
         [sender setTitle:@"导出" forState:UIControlStateNormal];
     });
-    HSDLog(@"export button tapped: log copied to pasteboard (%lu chars)", (unsigned long)len);
 }
 @end
 
-//  plain UIButton 直接挂 key window：不建覆盖窗口、不加全屏视图，按钮以外区域触摸与它无关。
-//  每次 dump / 回前台都调用：key window 变了就摘旧挂新，同一 window 里绝不重复加。
 static void HSDEnsureExportButton(void) {
     UIWindow *kw = HSDKeyWindow();
     if (!kw) return;
     if (!gExportHandler) gExportHandler = [[HPSDExportHandler alloc] init]; // 单例，永不释放
-    // 清理其他 window 上的旧按钮 + 同 window 的重复按钮
     for (UIWindow *w in [UIApplication sharedApplication].windows) {
         NSMutableArray *found = [NSMutableArray array];
         for (UIView *v in w.subviews) if (v.tag == 0x48504558) [found addObject:v];
@@ -377,13 +813,12 @@ static void HSDEnsureExportButton(void) {
         [btn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
         [btn addTarget:gExportHandler action:@selector(onExport:) forControlEvents:UIControlEventTouchUpInside];
         [kw addSubview:btn];
-        HSDLog(@"export button attached to window %p", (void *)kw);
     }
     gExportHandler.btn = btn;
     [kw bringSubviewToFront:btn];
 }
 
-#pragma mark - 钩子（全部 log-only：先记 ENTER、调原实现、再记 EXIT）
+#pragma mark - 钩子（只钩 v0.1 已验证编码的两个方法；C 函数换 IMP，无 imp_implementationWithBlock）
 
 // 通用换 IMP：方法不存在记 missing；参数个数不符记 mismatch 跳过；打类型编码；返回原 IMP。
 static IMP HSDSwap(Class cls, SEL sel, IMP newImp, unsigned expectedArgs, const char *label) {
@@ -401,207 +836,75 @@ static IMP HSDSwap(Class cls, SEL sel, IMP newImp, unsigned expectedArgs, const 
     return method_setImplementation(m, newImp);
 }
 
-// 该方法是否为 cls 自己定义的（与父类 IMP 不同）。继承来的方法不钩，防误改父类全局实现。
-static BOOL HSDIsOwnMethod(Class cls, SEL sel) {
-    Class sup = class_getSuperclass(cls);
-    if (!sup) return YES;
-    Method mSub = class_getInstanceMethod(cls, sel);
-    Method mSup = class_getInstanceMethod(sup, sel);
-    if (!mSub) return NO;
-    if (!mSup) return YES;
-    return method_getImplementation(mSub) != method_getImplementation(mSup);
-}
-
-// --- Swift 真底栏：didClickedWithButton:（v109 定案的点击入口） ---
-static IMP gOrigDidClicked = NULL;
-static void HSD_DidClicked(id self, SEL _cmd, id btn) {
-    NSInteger idx = HSDIndexOfButton((UIView *)self, (UIView *)btn);
-    HSDLog(@"EVENT didClickedWithButton: ENTER bar=%p btn=%p btnClass=%@ index=%ld",
-           (void *)self, (void *)btn, NSStringFromClass([btn class]), (long)idx);
-    ((void (*)(id, SEL, id))gOrigDidClicked)(self, _cmd, btn);
-    HSDLog(@"EVENT didClickedWithButton: EXIT");
-    HSDScheduleDump(@"after didClickedWithButton", 0.8);
-}
-
-// --- Swift 真底栏：updateButtonWithButton:selected:（v109 定案的选中态刷新） ---
+// --- updateButtonWithButton:selected:（v28@0:8@16B24 已验证）：选中态唯一真源 ---
 static IMP gOrigUpdateBtn = NULL;
 static void HSD_UpdateBtn(id self, SEL _cmd, id btn, BOOL selected) {
-    NSInteger idx = HSDIndexOfButton((UIView *)self, (UIView *)btn);
-    HSDLog(@"EVENT updateButtonWithButton:selected: bar=%p btn=%p index=%ld selected=%d",
-           (void *)self, (void *)btn, (long)idx, selected);
     ((void (*)(id, SEL, id, BOOL))gOrigUpdateBtn)(self, _cmd, btn, selected);
-    if (selected) HSDScheduleDump(@"after updateButton selected", 0.8);
+    if (!selected || !btn) return;
+    UIView *bar = (UIView *)self;
+    if (bar != gBar) { HSDSetupBar(bar); }
+    if (bar != gBar) return; // setup 没认下这根栏（如无按钮），不硬套
+    NSInteger idx = -1;
+    for (NSUInteger i = 0; i < gSlotData.count; i++)
+        if (((HSDSlotData *)gSlotData[i]).origButton == (UIView *)btn) { idx = (NSInteger)i; break; }
+    if (idx < 0) {
+        HSDLog(@"ANOMALY updateButton: selected btn %p not in slot data (bar %p)", (void *)btn, (void *)bar);
+        return;
+    }
+    if (idx != gSelectedIndex) {
+        gSelectedIndex = idx;
+        if (!gDragging) HSDStartSpringToIndex(idx);
+    }
 }
 
-// --- Swift 真底栏：layoutSubviews（仅作 hidden/frame 变化探测，不改任何东西） ---
+// --- layoutSubviews（v16@0:8 已验证）：新栏发现 + 藏渲染兜底 + 显隐/frame 同步 ---
 static IMP gOrigSwiftLayout = NULL;
-static char kLastBarStateKey;
 static void HSD_SwiftLayout(id self, SEL _cmd) {
     ((void (*)(id, SEL))gOrigSwiftLayout)(self, _cmd);
     UIView *bar = (UIView *)self;
-    NSString *state = [NSString stringWithFormat:@"hidden=%d f=%@", bar.hidden, HSDFrameDesc(bar.frame)];
-    NSString *last = objc_getAssociatedObject(bar, &kLastBarStateKey);
-    if (last && ![last isEqualToString:state]) {
-        HSDLog(@"EVENT tabBar state changed: %@ -> %@", last, state);
-        HSDScheduleDump(@"tabBar hidden/frame changed", 0.3);
+    if (gInSetup) return;
+    if (bar != gBar) { HSDSetupBar(bar); return; }
+    // 虎扑 layout 后可能把子视图 hidden 改回去——逐个核，发现复活就重新藏
+    for (UIView *v in bar.subviews) {
+        if (!v.hidden) { HSDHideOriginalContent(bar); break; }
     }
-    if (![last isEqualToString:state])
-        objc_setAssociatedObject(bar, &kLastBarStateKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-}
-
-// --- UITabBarController：setSelectedIndex:（容器切页的系统入口） ---
-static IMP gOrigTBCSetSel = NULL;
-static void HSD_TBCSetSel(id self, SEL _cmd, NSInteger idx) {
-    HSDLog(@"EVENT UITabBarController setSelectedIndex: %ld self=%@ (container=%@)",
-           (long)idx, NSStringFromClass([self class]),
-           gContainerCls && [self isKindOfClass:gContainerCls] ? @"YES" : @"?");
-    ((void (*)(id, SEL, NSInteger))gOrigTBCSetSel)(self, _cmd, idx);
-    HSDScheduleDump(@"after TBC setSelectedIndex", 0.8);
-}
-
-// --- UITabBar：setSelectedItem:（系统 items 路的选中入口） ---
-static IMP gOrigSetSelItem = NULL;
-static void HSD_SetSelItem(id self, SEL _cmd, id item) {
-    HSDLog(@"EVENT UITabBar setSelectedItem: item=%p title=%@ bar=%@",
-           (void *)item, HPGetObj(item, @"title"), NSStringFromClass([self class]));
-    ((void (*)(id, SEL, id))gOrigSetSelItem)(self, _cmd, item);
-}
-
-// --- UITabBar delegate：tabBar:didSelectItem:（delegate 类运行时才知道，单独延迟钩） ---
-static IMP gOrigDelegateDidSelect = NULL;
-static Class gDelegateHookedCls = nil;
-static void HSD_DelegateDidSelect(id self, SEL _cmd, id tabBar, id item) {
-    HSDLog(@"EVENT tabBar:didSelectItem: delegate=%@ bar=%p item=%p title=%@",
-           NSStringFromClass([self class]), (void *)tabBar, (void *)item, HPGetObj(item, @"title"));
-    ((void (*)(id, SEL, id, id))gOrigDelegateDidSelect)(self, _cmd, tabBar, item);
-    HSDScheduleDump(@"after tabBar:didSelectItem", 0.8);
-}
-static void HSDTryHookDelegate(void) {
-    UIWindow *kw = HSDKeyWindow();
-    if (!kw) return;
-    NSMutableArray *bars = [NSMutableArray array];
-    HSDCollectViews(kw, [UITabBar class], bars);
-    for (UITabBar *bar in bars) {
-        id del = nil;
-        @try { del = bar.delegate; } @catch (NSException *e) { }
-        if (!del) continue;
-        Class dc = [del class];
-        if (gDelegateHookedCls == dc) continue;
-        SEL sel = @selector(tabBar:didSelectItem:);
-        if (!class_getInstanceMethod(dc, sel)) {
-            HSDLog(@"delegate %@ does not implement tabBar:didSelectItem:", NSStringFromClass(dc));
-            gDelegateHookedCls = dc; // 记下，别每次 dump 重复打
-            continue;
-        }
-        IMP orig = HSDSwap(dc, sel, (IMP)HSD_DelegateDidSelect, 4, "delegate-didSelect");
-        if (orig) { gOrigDelegateDidSelect = orig; gDelegateHookedCls = dc; }
+    if (gOverlay) {
+        if (!CGRectEqualToRect(gOverlay.frame, bar.frame)) gOverlay.frame = bar.frame;
+        if (gOverlay.hidden != bar.hidden) gOverlay.hidden = bar.hidden;
     }
-}
-
-// --- ObjC 旧栏 HPTabBar：setSelectedIndex: / setupSelectedIndex:（v109 已用同签名钩过） ---
-static IMP gOrigObjcSetSel = NULL;
-static void HSD_ObjcSetSel(id self, SEL _cmd, NSInteger idx) {
-    HSDLog(@"EVENT HPTabBar setSelectedIndex: %ld", (long)idx);
-    ((void (*)(id, SEL, NSInteger))gOrigObjcSetSel)(self, _cmd, idx);
-    HSDScheduleDump(@"after HPTabBar setSelectedIndex", 0.8);
-}
-static IMP gOrigObjcSetupSel = NULL;
-static void HSD_ObjcSetupSel(id self, SEL _cmd, NSInteger idx) {
-    HSDLog(@"EVENT HPTabBar setupSelectedIndex: %ld", (long)idx);
-    ((void (*)(id, SEL, NSInteger))gOrigObjcSetupSel)(self, _cmd, idx);
-}
-
-// --- UIViewController：viewWillAppear:（看二级页是谁、hidesBottomBarWhenPushed 多少） ---
-static IMP gOrigViewWillAppear = NULL;
-static void HSD_ViewWillAppear(id self, SEL _cmd, BOOL animated) {
-    ((void (*)(id, SEL, BOOL))gOrigViewWillAppear)(self, _cmd, animated);
-    UIViewController *vc = (UIViewController *)self;
-    // 只记非容器本体的页面出现，避免噪音淹没主线
-    if ([vc isKindOfClass:[UITabBarController class]]) return;
-    UITabBarController *tbc = vc.tabBarController;
-    HSDLog(@"EVENT viewWillAppear: %@ hidesBottomBar=%d navStack=%lu tabBarHidden=%d tabBarFrame=%@",
-           NSStringFromClass([vc class]), vc.hidesBottomBarWhenPushed,
-           (unsigned long)vc.navigationController.viewControllers.count,
-           tbc ? tbc.tabBar.hidden : -1,
-           tbc ? HSDFrameDesc(tbc.tabBar.frame) : @"no-tbc");
 }
 
 #pragma mark - 安装
 
 static BOOL gInstalled = NO;
-static BOOL gDumpScheduled = NO;
 
 static void HSDInstall(void) {
     if (gInstalled) return;
     if (!gLog) {
         gLog = [[NSMutableString alloc] init];
         gStart = [[NSDate alloc] init];
-        HSDLog(@"HPSelfDraw-v0.1 observe install start");
+        HSDLog(@"HPSelfDraw-v0.2 install start");
     }
     gSwiftBarCls = HPFindClass(@"_TtC4HPUI10HPUITabBar", @"HPUITabBar", @[@"Button", @"Config"]);
     gSwiftBtnCls = HPFindClass(@"_TtC4HPUI16HPUITabBarButton", @"HPUITabBarButton", @[]);
-    gContainerCls = HPFindClass(@"HPContainerTabBarViewController", @"HPContainerTabBarViewController", @[]);
-    gObjcBarCls = NSClassFromString(@"HPTabBar");
-    HSDLog(@"classes: swiftBar=%@ swiftBtn=%@ container=%@ objcBar=%@",
-           gSwiftBarCls, gSwiftBtnCls, gContainerCls, gObjcBarCls);
+    if (!gSwiftBarCls) { HSDLog(@"swift bar class not found yet (will retry)"); return; }
 
-    BOOL any = NO;
-    if (gSwiftBarCls) {
-        if (!gOrigDidClicked)
-            gOrigDidClicked = HSDSwap(gSwiftBarCls, @selector(didClickedWithButton:), (IMP)HSD_DidClicked, 3, "swift-didClicked");
-        if (!gOrigUpdateBtn)
-            gOrigUpdateBtn = HSDSwap(gSwiftBarCls, @selector(updateButtonWithButton:selected:), (IMP)HSD_UpdateBtn, 4, "swift-updateButton");
-        if (!gOrigSwiftLayout)
-            gOrigSwiftLayout = HSDSwap(gSwiftBarCls, @selector(layoutSubviews), (IMP)HSD_SwiftLayout, 2, "swift-layoutSubviews");
-        any = (gOrigDidClicked != NULL || gOrigUpdateBtn != NULL);
-    } else {
-        HSDLog(@"swift bar class not found yet (will retry)");
-    }
-    // UITabBarController / UITabBar 系统入口：这两个类自己定义了目标方法（非 UIView 继承），可安全钩
-    if (!gOrigTBCSetSel)
-        gOrigTBCSetSel = HSDSwap([UITabBarController class], @selector(setSelectedIndex:), (IMP)HSD_TBCSetSel, 3, "tbc-setSelectedIndex");
-    if (!gOrigSetSelItem) {
-        if (HSDIsOwnMethod([UITabBar class], @selector(setSelectedItem:)))
-            gOrigSetSelItem = HSDSwap([UITabBar class], @selector(setSelectedItem:), (IMP)HSD_SetSelItem, 3, "tabbar-setSelectedItem");
-        else
-            HSDLog(@"hook tabbar-setSelectedItem: not own method on UITabBar, SKIPPED");
-    }
-    // UITabBar 的 setHidden:/setFrame: 是 UIView 继承实现，钩之等于改 UIView 全局——不钩。
-    // 底栏 hidden/frame 变化由上面的 layoutSubviews 变化探测 + dump 时点轮询覆盖。
-    HSDLog(@"note: UITabBar setHidden:/setFrame: are inherited from UIView — NOT hooked (would patch UIView globally); using layoutSubviews change detection instead");
-    if (gObjcBarCls) {
-        if (!gOrigObjcSetSel)
-            gOrigObjcSetSel = HSDSwap(gObjcBarCls, @selector(setSelectedIndex:), (IMP)HSD_ObjcSetSel, 3, "objc-setSelectedIndex");
-        if (!gOrigObjcSetupSel)
-            gOrigObjcSetupSel = HSDSwap(gObjcBarCls, @selector(setupSelectedIndex:), (IMP)HSD_ObjcSetupSel, 3, "objc-setupSelectedIndex");
-    }
-    if (!gOrigViewWillAppear)
-        gOrigViewWillAppear = HSDSwap([UIViewController class], @selector(viewWillAppear:), (IMP)HSD_ViewWillAppear, 3, "vc-viewWillAppear");
+    if (!gOrigUpdateBtn)
+        gOrigUpdateBtn = HSDSwap(gSwiftBarCls, @selector(updateButtonWithButton:selected:), (IMP)HSD_UpdateBtn, 4, "swift-updateButton");
+    if (!gOrigSwiftLayout)
+        gOrigSwiftLayout = HSDSwap(gSwiftBarCls, @selector(layoutSubviews), (IMP)HSD_SwiftLayout, 2, "swift-layoutSubviews");
+    if (!gOrigUpdateBtn || !gOrigSwiftLayout) return; // 任一没钩上都不算装好，下一轮重试
+    gInstalled = YES;
 
-    // 回前台时重挂导出按钮（key window 可能已换）
-    static BOOL obsAdded = NO;
-    if (!obsAdded) {
-        obsAdded = YES;
-        [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification
-            object:nil queue:[NSOperationQueue mainQueue]
-            usingBlock:^(NSNotification *note) { (void)note; HSDEnsureExportButton(); HSDTryHookDelegate(); }];
+    if (!gSync) {
+        gSync = [[HSDSyncTimer alloc] init]; // 永不释放
+        gSync.timer = [NSTimer timerWithTimeInterval:0.2 target:gSync selector:@selector(tick:)
+                                            userInfo:nil repeats:YES];
+        [[NSRunLoop mainRunLoop] addTimer:gSync.timer forMode:NSRunLoopCommonModes];
     }
-
-    gInstalled = any;
-    HSDLog(@"install done: any=%d didClicked=%p updateBtn=%p tbcSetSel=%p setSelItem=%p vwa=%p",
-           any, (void *)gOrigDidClicked, (void *)gOrigUpdateBtn, (void *)gOrigTBCSetSel,
-           (void *)gOrigSetSelItem, (void *)gOrigViewWillAppear);
-
-    if (!gDumpScheduled) {
-        gDumpScheduled = YES;
-        HSDScheduleDump(@"install+1s", 1.0);
-        HSDScheduleDump(@"install+3s", 3.0);
-        // delegate 要等底栏出现后再试钩
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{ HSDTryHookDelegate(); });
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{ HSDTryHookDelegate(); HSDEnsureExportButton(); });
-    }
+    HSDLog(@"install done: updateBtn=%p layout=%p", (void *)gOrigUpdateBtn, (void *)gOrigSwiftLayout);
+    UIView *cur = HSDFindCurrentBar();
+    if (cur) HSDSetupBar(cur);
 }
 
 // ===== 场景桥接（v14 新增）：改戳包带 UIScene 清单启动时，App 仍按老式在 AppDelegate 里建 window，
@@ -752,6 +1055,6 @@ static void HSDInstall(void) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ HSDInstall(); });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.5 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{ HSDInstall(); HSDTryHookDelegate(); HSDEnsureExportButton(); });
+                   dispatch_get_main_queue(), ^{ HSDInstall(); HSDEnsureExportButton(); });
 }
 @end
