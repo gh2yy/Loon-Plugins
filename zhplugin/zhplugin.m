@@ -269,6 +269,24 @@
 //     整组 28+间隔3+标题13=44 在 62 高内居中：图标 y 11→9、
 //     标题 y 38→40，上下边距同为 9。其余逐字不动。
 //
+//   v4.2（2026-12-24，v4.1 实测「不错」，用户要求恢复以前的 tab、
+//     只去中间 + 号）：两槽胶囊太短不好看，恢复原版全部 tab。
+//     关键前提（静态核实）：现装底包带两 tab 补丁——layoutItems
+//     只建 identifier 0/5 的 item 视图，看山/消息视图根本不存在；
+//     但 bar.items 模型全量在（selectItem:/unselectItem: 枚举
+//     items 做 setSelected: 实证），模型 bind 的 KVO 键含
+//     badgeText/badgeType/redDotShown/selected/avatarImage。故动态
+//     读 bar.items、排除 identifier==8、其余按原序全恢复（云配
+//     置变了自动跟随，不写死名单）；缺视图的 tab 自建
+//     ZHTabBarItemNormalView initWithModel: 离树持有读数据（不入
+//     stack、不改原栏还原形态），每轮对齐 themeDark/themeSelected
+//     并调 switchItemTheme 换两态图/色；已有视图（0/5）照旧抄。
+//     红点/角标从 item 的 redDotLabel/dotContainerView 同步显隐
+//     与数字。几何：槽宽 86、内边距 10、栏高 62/底边距 23/图标
+//     28 不变，四 tab 总宽 364 居中；tab 数异常时槽宽自适应不超
+//     屏。分段数/显示按钮随 tab 数增删，选中/路由/重点击逻辑
+//     推广到 N 槽。纯黑/开关/二级页跟随/横幅拦截逐字不动。
+//
 //// 纯黑背景口径（本轮静态定案，详见 PATCH_NOTES v3 段）：
 //   知乎颜色总发色点是 ZHThemeManage（ZHCoreTheme）：
 //     +colorWithName:ignoreNight: 先把名字经 performSelector 解析成 ZHColorModel 单例
@@ -327,16 +345,17 @@
 
 static char kNavHostKey;   // 自建导航容器（透明 UIView，挂 keyWindow）
 static char kNavGlassKey;  // 导航玻璃面（ZPGlassView，垫在容器内 index 0）
-static char kNavSegKey;    // 透明分段控件（ZPGlassSegmentedControl 两段，借系统透镜，v4）
+static char kNavSegKey;    // 透明分段控件（ZPGlassSegmentedControl N 段，借系统透镜，v4/v4.2）
 static char kNavSegBarKey; // 分段控件回指原栏（ASSIGN，路由取 model 用，v4）
-static char kNavBtnHomeKey; // 首页按钮（ZPNavButton）
-static char kNavBtnMineKey; // 我的按钮（ZPNavButton）
+static char kNavBtnsKey;   // 显示按钮数组（NSMutableArray<ZPNavButton>，与恢复的 tab 一一对应，v4.2）
+static char kNavModelsKey; // 上轮恢复的 model 数组（NSArray，占位宽度/诊断用，v4.2）
+static char kNavMadeItemsKey; // 自建 item 视图缓存（NSMutableArray，离树持有读数据，v4.2）
 static char kNavSelKey;    // 最近一次选中槽位（NSNumber，透镜落位兜底）
 static char kNavRetryKey;     // 冷启直达重试计数（NSNumber，0.1s 一拍、上限 30 ≈ 3s）
 static char kNavRetryPendKey; // 冷启直达重试在途标记（防并行重试链）
 static char kNavOrigParentKey; // 被摘原栏的原父视图（RETAIN，v3.3：关玻璃时按记录放回）
 static char kNavOrigIndexKey;  // 被摘原栏在原父视图中的子视图位次（NSNumber，v3.3）
-static char kNavIdentifiedKey; // 槽位已确切识别（identifier 0/5 双中，v3.3：此前分段控件禁用、胶囊占位）
+static char kNavIdentifiedKey; // 槽位已确切识别（bar.items 全量读到，v4.2：此前分段控件禁用、胶囊占位）
 static char kNavFollowKey;    // 跟随状态：知乎最近一次要求原栏隐藏与否（NSNumber BOOL，v3.9）
 static char kNavFollowSrcKey; // 最近一次跟随信号来源（NSString，v3.9，诊断用）
 static char kNavFollowCntKey; // 跟随信号计数（NSNumber，v3.9，诊断用）
@@ -648,6 +667,8 @@ static BOOL gNavUserTapped = NO;
 @interface ZPNavButton : UIControl {
     UIImageView *_iconView;
     UILabel *_titleLabel;
+    UILabel *_badgeLabel; // 未读角标（数字，v4.2 从原 item redDotLabel 同步）
+    UIView *_dotView;     // 未读红点（无数字，v4.2 从 dotContainerView 同步）
     UIView *_bar;   // assign：原栏（按钮由 associated 挂在原栏上，生命周期从属原栏）
     id _model;      // RETAIN：原栏 item 的 model（点击回链用）
     BOOL _navSelected;
@@ -657,6 +678,8 @@ static BOOL gNavUserTapped = NO;
 - (id)zpModel;
 - (void)zpSyncIcon:(UIImage *)img avatar:(BOOL)avatar srcTint:(UIColor *)tint;
 - (void)zpSyncTitle:(NSString *)title font:(UIFont *)font color:(UIColor *)color;
+- (void)zpSyncBadgeText:(NSString *)text visible:(BOOL)visible
+             dotVisible:(BOOL)dotVisible bgColor:(UIColor *)bg font:(UIFont *)font;
 - (void)zpSetNavSelected:(BOOL)sel;
 @end
 
@@ -670,12 +693,29 @@ static BOOL gNavUserTapped = NO;
         _titleLabel = [[UILabel alloc] initWithFrame:CGRectZero];
         _titleLabel.textAlignment = NSTextAlignmentCenter;
         [self addSubview:_titleLabel];
+        _badgeLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+        _badgeLabel.textAlignment = NSTextAlignmentCenter;
+        _badgeLabel.textColor = [UIColor whiteColor];
+        _badgeLabel.backgroundColor = [UIColor systemRedColor];
+        _badgeLabel.font = [UIFont boldSystemFontOfSize:10];
+        _badgeLabel.layer.cornerRadius = 8;
+        _badgeLabel.layer.masksToBounds = YES;
+        _badgeLabel.hidden = YES;
+        [self addSubview:_badgeLabel];
+        _dotView = [[UIView alloc] initWithFrame:CGRectZero];
+        _dotView.backgroundColor = [UIColor systemRedColor];
+        _dotView.layer.cornerRadius = 4;
+        _dotView.layer.masksToBounds = YES;
+        _dotView.hidden = YES;
+        [self addSubview:_dotView];
     }
     return self;
 }
 - (void)dealloc {
     [_iconView release];
     [_titleLabel release];
+    [_badgeLabel release];
+    [_dotView release];
     [_model release];
     [super dealloc];
 }
@@ -684,6 +724,10 @@ static BOOL gNavUserTapped = NO;
     CGFloat w = self.bounds.size.width;
     _iconView.frame = CGRectMake((w - 28) / 2, 9, 28, 28);
     _titleLabel.frame = CGRectMake(0, 40, w, 13);
+    // 角标贴图标右上角（原版 redDotLabel 同位）：高 16、宽随文字
+    CGFloat bw = MAX(16, [_badgeLabel sizeThatFits:CGSizeMake(60, 16)].width + 8);
+    _badgeLabel.frame = CGRectMake((w + 28) / 2 - 8, 3, bw, 16);
+    _dotView.frame = CGRectMake((w + 28) / 2 - 6, 6, 8, 8);
 }
 - (void)zpSetBar:(UIView *)bar model:(id)model {
     _bar = bar;
@@ -705,6 +749,19 @@ static BOOL gNavUserTapped = NO;
     if (title && ![title isEqualToString:_titleLabel.text]) _titleLabel.text = title;
     if (font && _titleLabel.font != font) _titleLabel.font = font;
     if (color && _titleLabel.textColor != color) _titleLabel.textColor = color;
+}
+- (void)zpSyncBadgeText:(NSString *)text visible:(BOOL)visible
+             dotVisible:(BOOL)dotVisible bgColor:(UIColor *)bg font:(UIFont *)font {
+    if (text && ![text isEqualToString:_badgeLabel.text]) {
+        _badgeLabel.text = text;
+        [self setNeedsLayout]; // 宽度随文字，下一拍 layout 重排
+    }
+    if (bg && _badgeLabel.backgroundColor != bg) _badgeLabel.backgroundColor = bg;
+    if (font && _badgeLabel.font != font) _badgeLabel.font = font;
+    BOOL showBadge = visible && text.length > 0;
+    if (_badgeLabel.hidden == showBadge) _badgeLabel.hidden = !showBadge;
+    BOOL showDot = dotVisible && !showBadge;
+    if (_dotView.hidden == showDot) _dotView.hidden = !showDot;
 }
 - (void)zpSetNavSelected:(BOOL)sel {
     BOOL was = _navSelected;
@@ -763,10 +820,92 @@ static NSArray *ZHVisibleItems(UIView *bar) {
 // Notifications=4、More=5、Creation=8——v1 静态定案；
 // didClickTabBarItem: 内部以整数比较 identifier）
 static id ZHItemModel(UIView *item) { return ZHGetObj(item, @"model"); }
-static NSInteger ZHItemIdentifier(UIView *item) {
-    id model = ZHItemModel(item);
+static NSInteger ZHModelIdentifier(id model) {
     if (!model || ![model respondsToSelector:@selector(identifier)]) return -1;
     return ((NSInteger (*)(id, SEL))objc_msgSend)(model, @selector(identifier));
+}
+static NSInteger ZHItemIdentifier(UIView *item) {
+    return ZHModelIdentifier(ZHItemModel(item));
+}
+
+// 恢复的 tab 模型（v4.2）：动态读 bar.items 全量、排除中间 +
+// （identifier==8）、其余按原序。现装底包两 tab 补丁只删了
+// item 视图与 tabs 数组成员，bar.items 模型全量仍在（selectItem:
+// 枚举 items 实证）；云配置换 tab（直答占看山位、Shop 出现）时
+// 自动跟随。items 读不到时回落可见 item 的 model。
+static NSArray *ZHNavModels(UIView *bar) {
+    id items = ZHGetObj(bar, @"items");
+    NSMutableArray *out = [NSMutableArray array];
+    if ([items isKindOfClass:[NSArray class]]) {
+        for (id m in (NSArray *)items) {
+            NSInteger ident = ZHModelIdentifier(m);
+            if (ident < 0 || ident == 8) continue;
+            [out addObject:m];
+        }
+    }
+    if (out.count >= 2) return out;
+    [out removeAllObjects];
+    for (UIView *it in ZHVisibleItems(bar)) {
+        id m = ZHItemModel(it);
+        NSInteger ident = ZHModelIdentifier(m);
+        if (m && ident >= 0 && ident != 8) [out addObject:m];
+    }
+    return out.count ? out : nil;
+}
+
+// model 对应的 item 视图：先找原栏已有视图（stack arrangedSubviews
+// / itemViews，0/5 两只），找不到就自建 ZHTabBarItemNormalView
+// initWithModel: 离树持有（v4.2：底包补丁没建看山/消息视图）。
+// 自建视图不入 stack、不改原栏还原形态；bind 的 KVO
+// （badgeText/redDotShown/selected/avatarImage）照常喂数据，每轮
+// 维护再对齐 themeDark/themeSelected 并 switchItemTheme 换两态。
+static UIView *ZHNavItemViewForModel(UIView *bar, id model) {
+    for (UIView *it in ZHVisibleItems(bar))
+        if (ZHItemModel(it) == model) return it;
+    id ivs = ZHGetObj(bar, @"itemViews");
+    if ([ivs isKindOfClass:[NSArray class]])
+        for (id v in (NSArray *)ivs)
+            if ([v isKindOfClass:[UIView class]] && ZHItemModel((UIView *)v) == model)
+                return (UIView *)v;
+    NSMutableArray *made = objc_getAssociatedObject(bar, &kNavMadeItemsKey);
+    if (!made) {
+        made = [[NSMutableArray alloc] init];
+        objc_setAssociatedObject(bar, &kNavMadeItemsKey, made,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [made release];
+    }
+    for (UIView *v in made)
+        if (ZHItemModel(v) == model) return v;
+    Class cls = NSClassFromString(@"ZHTabBarItemNormalView");
+    if (!cls) return nil;
+    UIView *v = nil;
+    if (![cls instancesRespondToSelector:@selector(initWithModel:)]) return nil;
+    @try {
+        v = ((id (*)(id, SEL, id))objc_msgSend)([cls alloc],
+                @selector(initWithModel:), model);
+    } @catch (NSException *e) { [v release]; return nil; }
+    if (!v) return nil;
+    if ([v respondsToSelector:@selector(setDelegate:)])
+        ((void (*)(id, SEL, id))objc_msgSend)(v, @selector(setDelegate:), bar);
+    [made addObject:v];
+    [v release]; // 数组持有
+    return v;
+}
+// 自建视图每轮对齐主题/选中（已有视图由知乎自己维护，不碰）
+static void ZHNavSyncMadeItem(UIView *bar, UIView *item) {
+    NSMutableArray *made = objc_getAssociatedObject(bar, &kNavMadeItemsKey);
+    if (!made || ![made containsObject:item]) return;
+    BOOL dark = ZHGetBool(bar, @"themeDark", ZPAppIsNight());
+    BOOL sel = ZHGetBool(ZHItemModel(item), @"selected", NO);
+    BOOL dirty = NO;
+    if (ZHGetBool(item, @"themeDark", !dark) != dark) {
+        ZHSetBool(item, @"setThemeDark:", dark); dirty = YES;
+    }
+    if (ZHGetBool(item, @"themeSelected", !sel) != sel) {
+        ZHSetBool(item, @"setThemeSelected:", sel); dirty = YES;
+    }
+    if (dirty && [item respondsToSelector:@selector(switchItemTheme)])
+        ((void (*)(id, SEL))objc_msgSend)(item, @selector(switchItemTheme));
 }
 
 // item 的有效图标：我的（More）优先 avatarImageView 的头像图（有
@@ -922,18 +1061,17 @@ static NSInteger gNavLastRouted = -1;
 static NSTimeInterval gNavLastRouteAt = 0;
 - (void)zpRouteSegment:(NSInteger)idx seg:(UISegmentedControl *)seg {
     UIView *bar = objc_getAssociatedObject(seg, &kNavSegBarKey);
-    if (!bar || idx < 0 || idx > 1) return;
-    ZPNavButton *btn = objc_getAssociatedObject(bar, idx == 0 ? &kNavBtnHomeKey : &kNavBtnMineKey);
-    id model = btn ? [btn zpModel] : nil;
+    NSArray *btns = bar ? objc_getAssociatedObject(bar, &kNavBtnsKey) : nil;
+    if (!bar || idx < 0 || idx >= (NSInteger)btns.count) return;
+    ZPNavButton *btn = btns[idx];
+    id model = [btn zpModel];
     if (!model) return;
     gNavLastRouted = idx;
     gNavLastRouteAt = [NSDate timeIntervalSinceReferenceDate];
     gNavUserTapped = YES; // 本次切换由用户点选驱动：选中图标可弹跳（v3.1）
     objc_setAssociatedObject(bar, &kNavSelKey, @(idx), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    ZPNavButton *btnHome = objc_getAssociatedObject(bar, &kNavBtnHomeKey);
-    ZPNavButton *btnMine = objc_getAssociatedObject(bar, &kNavBtnMineKey);
-    [btnHome zpSetNavSelected:(idx == 0)];
-    [btnMine zpSetNavSelected:(idx == 1)];
+    for (NSInteger i = 0; i < (NSInteger)btns.count; i++)
+        [btns[i] zpSetNavSelected:(i == idx)];
     if ([bar respondsToSelector:@selector(didClickTabBarItem:)])
         ((void (*)(id, SEL, id))objc_msgSend)(bar, @selector(didClickTabBarItem:), model);
     ZHRequestApply(bar); // 点选后排一轮维护，选中态即时跟上
@@ -1019,7 +1157,7 @@ static NSTimeInterval gNavLastRouteAt = 0;
 }
 @end
 
-// 分段控件工厂：两段空标题（图标/文字由上层显示按钮画），本体透
+// 分段控件工厂：N 段空标题（图标/文字由上层显示按钮画），本体透
 // 明；选中槽底色照虎扑 v62 / DDTabBar 量产口径（浅 黑8%灰 / 深
 // 黑20%，透镜形变与弹簧由系统画）。创建即按上轮槽位落位（冷启首
 // 帧焦点就在正确槽位，不等维护轮次）。target 用 handler 单例（静
@@ -1028,7 +1166,7 @@ static NSTimeInterval gNavLastRouteAt = 0;
 static UISegmentedControl *ZHNavSegForBar(UIView *bar) {
     UISegmentedControl *seg = objc_getAssociatedObject(bar, &kNavSegKey);
     if (seg) return seg;
-    seg = [[ZPGlassSegmentedControl alloc] initWithItems:@[@"", @""]];
+    seg = [[ZPGlassSegmentedControl alloc] initWithItems:@[@"", @"", @"", @""]]; // 占位四段，维护轮次按 tab 数增删（v4.2）
     seg.momentary = NO;
     seg.backgroundColor = [UIColor clearColor];
     seg.selectedSegmentTintColor = [UIColor colorWithDynamicProvider:^UIColor * _Nonnull(UITraitCollection * _Nonnull traits) {
@@ -1037,7 +1175,9 @@ static UISegmentedControl *ZHNavSegForBar(UIView *bar) {
             : [UIColor colorWithWhite:0.5 alpha:0.08];
     }];
     NSNumber *lastSel = objc_getAssociatedObject(bar, &kNavSelKey);
-    seg.selectedSegmentIndex = lastSel ? lastSel.integerValue : 0;
+    NSInteger park = lastSel ? lastSel.integerValue : 0;
+    if (park < 0 || park >= seg.numberOfSegments) park = 0;
+    seg.selectedSegmentIndex = park;
     [seg addTarget:ZPHandler() action:@selector(zpSegChanged:)
         forControlEvents:UIControlEventValueChanged];
     objc_setAssociatedObject(seg, &kNavSegBarKey, bar, OBJC_ASSOCIATION_ASSIGN);
@@ -1048,8 +1188,8 @@ static UISegmentedControl *ZHNavSegForBar(UIView *bar) {
 
 #pragma mark - 布局（正式版：apply 幂等：开 -> 自建导航落位+隐藏原栏；关 -> 还原原栏+移除自建栏）
 
-// 导航几何（两槽定宽）：槽宽 86、栏高 62、两侧内边距 10 → 192×62；
-// 底部居中，胶囊底边距屏幕底部 15pt（v3.6 定案：栏高 62 + 底边距 15）。
+// 导航几何（N 槽，v4.2）：槽宽 86、栏高 62、两侧内边距 10，
+// 四 tab 总宽 364；底部居中，胶囊底边距屏幕底部 23pt。
 static const CGFloat kNavSlotW = 86, kNavBarH = 62, kNavPadX = 10;
 
 // keyWindow 选取（与 ZPAppIsNight 同口径：windows 里找 isKeyWindow，回落第一只）
@@ -1084,16 +1224,29 @@ static ZPGlassView *ZHNavGlassForBar(UIView *bar, UIView *host) {
     [v release];
     return v;
 }
-// 按钮：取或建（建时挂 handler 点击回调），frame/数据在落位时同步。
-static ZPNavButton *ZHNavButtonForBar(UIView *bar, const void *key) {
-    ZPNavButton *b = objc_getAssociatedObject(bar, key);
-    if (b) return b;
-    b = [[ZPNavButton alloc] initWithFrame:CGRectZero];
-    [b addTarget:ZPHandler() action:@selector(zhPluginNavTapped:)
-        forControlEvents:UIControlEventTouchUpInside];
-    objc_setAssociatedObject(bar, key, b, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [b release];
-    return b;
+// 显示按钮数组：按 tab 数增删（多退少补，退的移出 host；数组由
+// associated RETAIN 持有，按钮生命周期从属原栏）。
+static NSMutableArray *ZHNavButtonsForBar(UIView *bar, NSInteger count) {
+    NSMutableArray *btns = objc_getAssociatedObject(bar, &kNavBtnsKey);
+    if (!btns) {
+        btns = [[NSMutableArray alloc] init];
+        objc_setAssociatedObject(bar, &kNavBtnsKey, btns,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [btns release];
+    }
+    while ((NSInteger)btns.count > count) {
+        ZPNavButton *b = btns.lastObject;
+        [b removeFromSuperview];
+        [btns removeLastObject];
+    }
+    while ((NSInteger)btns.count < count) {
+        ZPNavButton *b = [[ZPNavButton alloc] initWithFrame:CGRectZero];
+        [b addTarget:ZPHandler() action:@selector(zhPluginNavTapped:)
+            forControlEvents:UIControlEventTouchUpInside];
+        [btns addObject:b];
+        [b release];
+    }
+    return btns;
 }
 
 // 把一只原栏 item 的数据同步进自建按钮（图标/头像、标题文/字体/
@@ -1106,6 +1259,17 @@ static void ZPSyncNavButton(ZPNavButton *btn, UIView *bar, UIView *item) {
     UILabel *lab = (UILabel *)ZHGetObj(item, @"titleLable");
     if ([lab isKindOfClass:[UILabel class]])
         [btn zpSyncTitle:lab.text font:lab.font color:lab.textColor];
+    // 红点/角标（v4.2）：原 item 的 redDotLabel（数字）与
+    // dotContainerView（纯红点）显隐/文字/底色/字体照抄同步；
+    // 数据由模型 badgeText/redDotShown 经 bind KVO 喂给 item。
+    UILabel *badge = (UILabel *)ZHGetObj(item, @"redDotLabel");
+    UIView *dot = ZHGetObj(item, @"dotContainerView");
+    BOOL badgeVis = [badge isKindOfClass:[UILabel class]] && !badge.hidden && badge.alpha > 0.01;
+    BOOL dotVis = [dot isKindOfClass:[UIView class]] && !dot.hidden && dot.alpha > 0.01;
+    [btn zpSyncBadgeText:badgeVis ? badge.text : nil visible:badgeVis
+              dotVisible:dotVis
+                 bgColor:badgeVis ? badge.backgroundColor : nil
+                    font:badgeVis ? badge.font : nil];
 }
 
 // 原栏摘除与保留（v3.3 修 A，用户拍板方向修正：不藏、直接摘）：
@@ -1196,16 +1360,16 @@ static void ZHNavNoteFollow(UIView *bar, BOOL hidden, NSString *src) {
 // 玻璃开落位（每轮 apply 走一遍，全程幂等；次序照 SJJ：建槽入树
 // → 钉风格 → 装 effect）：
 //   胶囊先到位（v3.3 修 B）——host/玻璃面/分段控件/显示按钮先按
-//   现行几何建好并显示，不等 item 数据；槽位识别——可见 item 中
-//   identifier 0 = 首页、5 = 我的双双命中才算识别，未识别先按
-//   可见序尽力占位映射、分段控件禁用，识别完成即启用，数据后续
-//   每轮同步补齐/纠正；未识别时另排冷启快重试链等数据。
+//   预计 tab 数几何建好并显示，不等 item 数据；槽位识别——
+//   bar.items 全量读到（排除中间 + 后 ≥2）才算识别，未识别先
+//   占位、分段控件禁用，识别完成即启用，数据后续每轮同步补
+//   齐/纠正；未识别时另排冷启快重试链等数据（v4.2）。
 //   host——不在当前 keyWindow 才重挂；frame 变更才写；hidden 同步。
 //   层级（v4）——玻璃面 host index 0 垫底 → 透明分段控件（触摸+
-//   系统透镜）→ 两显示按钮（不拦截触摸）；已在位不重排。
+//   系统透镜）→ 显示按钮（不拦截触摸）；已在位不重排。
 //   风格——玻璃面与分段控件每轮 ZHGlassApplyTheme 钉知乎主题。
 //   effect——为 nil 才建 fx 经 zpUpdateMaterial: 装入，已装永不重赋。
-//   选中——识别后读两 item 的 themeSelected（用户刚路由 1 秒内优
+//   选中——识别后读各 item 的 themeSelected（用户刚路由 1 秒内优
 //   先路由记录，都读不到回落上轮槽位）；同步 seg.selectedSegment-
 //   Index（编程式赋值不回环、拖动中不抢），按钮选中态同步。
 //   原栏——摘除/放回由出生钩与开关路径负责，布局节不碰。
@@ -1214,9 +1378,25 @@ static void ZHLayoutGlassNav(UIView *bar) {
     UIWindow *win = ZPKeyWindow();
     if (!win || win.bounds.size.width < 100) { ZHNavKickRetry(bar); return; }
 
+    // 恢复的 tab（v4.2）：bar.items 全量排除中间 +；未读到时用上
+    // 轮数量（无记录按四 tab）占位建胶囊，宽度先到位不跳动。
+    NSArray *models = ZHNavModels(bar);
+    BOOL identified = models.count >= 2;
+    NSArray *lastModels = objc_getAssociatedObject(bar, &kNavModelsKey);
+    NSInteger n = identified ? (NSInteger)models.count
+                             : (lastModels.count >= 2 ? (NSInteger)lastModels.count : 4);
+    if (identified)
+        objc_setAssociatedObject(bar, &kNavModelsKey, models,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    // 槽宽：86 定档（四 tab 总宽 364）；tab 多/屏窄时自适应，
+    // 两侧至少留 16 边距，不超屏宽。
+    CGFloat slotW = kNavSlotW;
+    CGFloat maxSlot = (win.bounds.size.width - 32 - kNavPadX * 2) / n;
+    if (slotW > maxSlot) slotW = MAX(56, maxSlot);
+
     UIView *host = ZHNavHostForBar(bar);
     if (host.superview != win) [win addSubview:host]; // 只挂一次、不重排
-    CGFloat W = kNavSlotW * 2 + kNavPadX * 2;
+    CGFloat W = slotW * n + kNavPadX * 2;
     CGRect hf = CGRectMake((win.bounds.size.width - W) / 2,
                            win.bounds.size.height - 23 - kNavBarH,
                            W, kNavBarH);
@@ -1239,27 +1419,29 @@ static void ZHLayoutGlassNav(UIView *bar) {
         if (host.superview) [host removeFromSuperview];
         return;
     }
-    ZPNavButton *btnHome = ZHNavButtonForBar(bar, &kNavBtnHomeKey);
-    ZPNavButton *btnMine = ZHNavButtonForBar(bar, &kNavBtnMineKey);
+    NSMutableArray *btns = ZHNavButtonsForBar(bar, n);
     UISegmentedControl *seg = ZHNavSegForBar(bar);
+    // 分段数随 tab 数增删（增删可能重置选中，尾部统一恢复）
+    while (seg.numberOfSegments < n)
+        [seg insertSegmentWithTitle:@"" atIndex:seg.numberOfSegments animated:NO];
+    while (seg.numberOfSegments > n)
+        [seg removeSegmentAtIndex:seg.numberOfSegments - 1 animated:NO];
     // 层级（v4）：玻璃面 host index 0 垫底 → 分段控件（触摸+系统
-    // 透镜）→ 两显示按钮（不拦截触摸）叠最上。已在位不重排。
+    // 透镜）→ 显示按钮（不拦截触摸）叠最上。已在位不重排。
     if (glass.superview != host) [host insertSubview:glass atIndex:0]; // 玻璃面恒垫底
     if (!CGRectEqualToRect(glass.frame, host.bounds)) glass.frame = host.bounds;
     if (glass.hidden) glass.hidden = NO;
     if (seg.superview != host) [host addSubview:seg];
-    // 分段控件与两槽同格：段中心与图标中心对齐，纵向内缩 6
-    // （(10,6,172,50)，与 v3.12 透镜落位带一致）
-    CGRect segF = CGRectMake(kNavPadX, 6, kNavSlotW * 2, kNavBarH - 12);
+    // 分段控件与槽同格：段中心与图标中心对齐，纵向内缩 6
+    CGRect segF = CGRectMake(kNavPadX, 6, slotW * n, kNavBarH - 12);
     if (!CGRectEqualToRect(seg.frame, segF)) seg.frame = segF;
-    [seg setWidth:kNavSlotW forSegmentAtIndex:0];
-    [seg setWidth:kNavSlotW forSegmentAtIndex:1];
-    if (btnHome.superview != host) [host addSubview:btnHome];
-    if (btnMine.superview != host) [host addSubview:btnMine];
-    CGRect homeF = CGRectMake(kNavPadX, 0, kNavSlotW, kNavBarH);
-    CGRect mineF = CGRectMake(kNavPadX + kNavSlotW, 0, kNavSlotW, kNavBarH);
-    if (!CGRectEqualToRect(btnHome.frame, homeF)) btnHome.frame = homeF;
-    if (!CGRectEqualToRect(btnMine.frame, mineF)) btnMine.frame = mineF;
+    for (NSInteger i = 0; i < n; i++) [seg setWidth:slotW forSegmentAtIndex:i];
+    for (NSInteger i = 0; i < n; i++) {
+        ZPNavButton *btn = btns[i];
+        if (btn.superview != host) [host addSubview:btn];
+        CGRect bf = CGRectMake(kNavPadX + slotW * i, 0, slotW, kNavBarH);
+        if (!CGRectEqualToRect(btn.frame, bf)) btn.frame = bf;
+    }
 
     ZHGlassApplyTheme(glass);
     ZHGlassApplyTheme(seg); // 透镜/槽底色明暗跟知乎主题，不跟系统外观
@@ -1268,59 +1450,47 @@ static void ZHLayoutGlassNav(UIView *bar) {
         if (fx) [glass zpUpdateMaterial:fx];
     }
 
-    // 槽位识别（v3.3 修 B）：identifier 0/5 双双命中才算识别；未
-    // 识别时按可见序尽力占位映射（有几个排几个），按钮禁用，识别
-    // 完成的那一轮起才启用按钮并走下面的选中/透镜逻辑。
-    NSArray *vis = ZHVisibleItems(bar);
-    UIView *homeItem = nil, *mineItem = nil;
-    BOOL identified = NO;
-    if (vis) {
-        UIView *byIdHome = nil, *byIdMine = nil;
-        for (UIView *it in vis) {
-            NSInteger ident = ZHItemIdentifier(it);
-            if (ident == 0 && !byIdHome) byIdHome = it;
-            if (ident == 5 && !byIdMine) byIdMine = it;
-        }
-        if (byIdHome && byIdMine && byIdHome != byIdMine) {
-            homeItem = byIdHome; mineItem = byIdMine; identified = YES;
-        } else {
-            if (vis.count >= 1) homeItem = vis.firstObject;
-            if (vis.count >= 2) mineItem = vis.lastObject;
-            if (homeItem == mineItem) mineItem = nil;
-        }
-    }
-    if (homeItem) ZPSyncNavButton(btnHome, bar, homeItem);
-    if (mineItem) ZPSyncNavButton(btnMine, bar, mineItem);
-    if (seg.userInteractionEnabled != identified) seg.userInteractionEnabled = identified;
-    if (identified && !ZHNavSlotsIdentified(bar))
-        objc_setAssociatedObject(bar, &kNavIdentifiedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (!identified) {
-        // 占位态：分段控件禁用、焦点停在上轮槽位（无记录则首页
-        // 槽，冷启首帧即在位）；继续排快重试等识别，图标/标题每
-        // 轮同步补齐。
+        // 占位态：分段控件禁用、焦点停在上轮槽位（无记录则首
+        // 槽，冷启首帧即在位）；继续排快重试等模型，绝不复活原栏。
+        if (seg.userInteractionEnabled) seg.userInteractionEnabled = NO;
         NSNumber *lastSelP = objc_getAssociatedObject(bar, &kNavSelKey);
         NSInteger parkSel = lastSelP ? lastSelP.integerValue : 0;
+        if (parkSel < 0 || parkSel >= n) parkSel = 0;
         if (!seg.tracking && seg.selectedSegmentIndex != parkSel)
             seg.selectedSegmentIndex = parkSel;
         ZHNavKickRetry(bar);
         return;
     }
+    if (!seg.userInteractionEnabled) seg.userInteractionEnabled = YES;
+    if (!ZHNavSlotsIdentified(bar))
+        objc_setAssociatedObject(bar, &kNavIdentifiedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
+    // 每槽同步：已有 item 视图照旧抄；缺视图的自建离树视图读
+    // （图标/标题/头像/红点角标全走同一抄数据管线）。
     NSInteger sel = -1;
-    if (ZHGetBool(homeItem, @"themeSelected", NO)) sel = 0;
-    else if (ZHGetBool(mineItem, @"themeSelected", NO)) sel = 1;
+    for (NSInteger i = 0; i < n; i++) {
+        UIView *item = ZHNavItemViewForModel(bar, models[i]);
+        if (!item) continue;
+        ZHNavSyncMadeItem(bar, item);
+        ZPSyncNavButton(btns[i], bar, item);
+        if (sel < 0 && (ZHGetBool(item, @"themeSelected", NO) ||
+                        ZHGetBool(models[i], @"selected", NO)))
+            sel = i;
+    }
     // 用户刚路由后 1 秒内优先采信路由记录（虎扑 v28-v30 教训：
     // App 换图/themeSelected 滞后会把选中打回去）；其余时候以
     // themeSelected 为准（程序切页靠既有 select/unselect 钩子触
     // 发本轮维护同步到此）。
-    if (gNavLastRouted >= 0 &&
+    if (gNavLastRouted >= 0 && gNavLastRouted < n &&
         [NSDate timeIntervalSinceReferenceDate] - gNavLastRouteAt < 1.0)
         sel = gNavLastRouted;
     NSNumber *lastSel = objc_getAssociatedObject(bar, &kNavSelKey);
     if (sel < 0) sel = lastSel ? lastSel.integerValue : 0;
+    if (sel < 0 || sel >= n) sel = 0;
     objc_setAssociatedObject(bar, &kNavSelKey, @(sel), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [btnHome zpSetNavSelected:(sel == 0)];
-    [btnMine zpSetNavSelected:(sel == 1)];
+    for (NSInteger i = 0; i < n; i++)
+        [btns[i] zpSetNavSelected:(i == sel)];
     // 同步系统透镜焦点：编程式赋值不发 valueChanged、天然不回环
     // 路由；触摸拖动中（tracking）不抢，落位由系统+valueChanged
     // 收口。布局写 frame/setWidth 可能重置选中索引，每轮在此恢
@@ -1563,7 +1733,7 @@ static NSString *ZPSuperviewChain(UIView *v) {
 // （convertRect:toView:nil）、superview 类名链、window 是否非空；
 // 容器 effect 类名 + 玻璃面 frame（host 内坐标）+ 在其父视图中的
 // 位次、effect 对象类名；透镜 frame/hidden/effect 类名；当前选中项（槽位序号 +
-// 首页/我的）；两按钮 frame；effect 通道计数（setEffect: 外部调
+// 槽位/identifiers）；按钮 frame；effect 通道计数（setEffect: 外部调
 // 用次数 + 最近传入类名 / zpUpdateMaterial: 安装次数）、bg 写入
 // 记录（总次数 + 前 4 次详细：值 ← 调用方镜像+偏移，只记不
 // 钉）、完整子树——从 host 起打印（玻璃面与透镜各自的背板
@@ -1572,9 +1742,9 @@ static void ZPAppendNavDiag(NSMutableString *s, UIView *bar) {
     UIView *host = objc_getAssociatedObject(bar, &kNavHostKey);
     ZPGlassView *glass = objc_getAssociatedObject(bar, &kNavGlassKey);
     UISegmentedControl *seg = objc_getAssociatedObject(bar, &kNavSegKey);
-    ZPNavButton *btnHome = objc_getAssociatedObject(bar, &kNavBtnHomeKey);
-    ZPNavButton *btnMine = objc_getAssociatedObject(bar, &kNavBtnMineKey);
-    [s appendString:@"玻璃导航（自建栏·玻璃面+透明分段控件借系统透镜·两显示按钮）:\n"];
+    NSArray *btns = objc_getAssociatedObject(bar, &kNavBtnsKey);
+    NSArray *models = objc_getAssociatedObject(bar, &kNavModelsKey);
+    [s appendString:@"玻璃导航（自建栏·玻璃面+透明分段控件借系统透镜·N 显示按钮）:\n"];
     if (!host || !glass) {
         [s appendString:@"  自建栏: 未创建（玻璃类不可用或窗口尚未就绪）\n"];
         return;
@@ -1594,12 +1764,16 @@ static void ZPAppendNavDiag(NSMutableString *s, UIView *bar) {
          (seg && seg.userInteractionEnabled) ? @"YES" : @"NO",
          (long)gNavLastRouted];
     NSNumber *sel = objc_getAssociatedObject(bar, &kNavSelKey);
-    [s appendFormat:@"  当前选中项=%@ 槽位=%@\n",
-         sel ? (sel.integerValue == 0 ? @"首页" : @"我的") : @"未知",
-         sel ? [sel stringValue] : @"-"];
-    [s appendFormat:@"  按钮 首页 frame=%@ 我的 frame=%@\n",
-         btnHome ? NSStringFromCGRect(btnHome.frame) : @"-",
-         btnMine ? NSStringFromCGRect(btnMine.frame) : @"-"];
+    NSMutableArray *idents = [NSMutableArray array];
+    for (id m in models) [idents addObject:@(ZHModelIdentifier(m))];
+    [s appendFormat:@"  当前选中槽位=%@ 恢复tab数=%lu identifiers=%@\n",
+         sel ? [sel stringValue] : @"-",
+         (unsigned long)models.count,
+         idents.count ? [idents componentsJoinedByString:@","] : @"-"];
+    [s appendFormat:@"  显示按钮数=%lu 首按钮 frame=%@ 末按钮 frame=%@\n",
+         (unsigned long)btns.count,
+         btns.firstObject ? NSStringFromCGRect(((UIView *)btns.firstObject).frame) : @"-",
+         btns.lastObject ? NSStringFromCGRect(((UIView *)btns.lastObject).frame) : @"-"];
     [s appendFormat:@"  槽位识别=%@ 分段控件可点=%@ 原栏保留中=%@\n",
          ZHNavSlotsIdentified(bar) ? @"已识别" : @"未识别（占位）",
          (seg && seg.userInteractionEnabled) ? @"YES" : @"NO",
