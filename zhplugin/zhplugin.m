@@ -287,6 +287,56 @@
 //     屏。分段数/显示按钮随 tab 数增删，选中/路由/重点击逻辑
 //     推广到 N 槽。纯黑/开关/二级页跟随/横幅拦截逐字不动。
 //
+//   v4.3（2026-12-25，顶部创作引导气泡拦截）：用户 2026-12-25
+//     07:44 截图——首页顶部压着状态栏一张白卡（左图 + 粗标题
+//     「我的第一次做手工」+ 灰副标题「最近做了什么手工作品」+
+//     底部正中小三角），位置/形态与 v3.10 贴底 FloatNotice、
+//     v3.12 直答冷启气泡全不同。静态侦察定案（详见 PATCH_NOTES
+//     v4.3 段）：真身 = ZHApp 的 CreationTab 引导气泡——Swift
+//     类 CreationTab.GuideManager（取数/频控/计时）+
+//     CreationTab.GuideBubbleView（展示：白卡+阴影+圆角、
+//     ZHImageView 图标、infoStackView 里标题/副标题两 label、
+//     下方正中三角图 zhimg_vessay_ic_popup_down(_new)（字段
+//     triangleImageIcon），与截图逐项吻合；源码路径
+//     Pods/ZHApp/Classes/Main/Tab/CreationTab+Guide.swift）。
+//     取数走全二进制唯一 xref 的 GET
+//     /content-distribution-core/bubble/common/show（GuideManager
+//     取数函数经 ZHHTTPClient 的
+//     ZHGET:parameters:success:failure: 发出）；点击读
+//     bubbleClickRoute 经 ZHRoutesManager routeURL: 跳转，展示
+//     后 post NSNotification GrowthBubbleShowStatus，频控键
+//     NEWBubbleShowTimeStamp（countForLast24hours 等）。
+//     拦法（段4 内新增一小节、与 v3.10/3.11/3.12 分开计数、
+//     与玻璃开关无关常开、随段4 在 +load 安装）：
+//       A 请求漏斗：ZHSwap ZHHTTPClient 的 ZHGET… 并保存原
+//         IMP——path 为 NSString 且含
+//         /content-distribution-core/bubble/common/show 时计数
+//         后直接 return nil（不调原实现、不调任何回调）；其余
+//         请求（含 path 非 NSString）一律原 IMP 原样透传，参数
+//         /返回值/block 回调全不动（这是全局 HTTP 客户端，透
+//         传路径必须与原行为完全一致）。
+//       B 展示漏斗（兜底，防服务端换接口或已有数据直显）：
+//         定位 GuideBubbleView 类——先 NSClassFromString 候选
+//         名（ZHApp.CreationTab.GuideBubbleView 及其 mangled 名
+//         _TtCC5ZHApp11CreationTab15GuideBubbleView，二进制内
+//         已核在位），落空则全类表一次性扫描 NSStringFromClass
+//         后缀 GuideBubbleView 且含 CreationTab 者（同名类另有
+//         ZHModuleTopic / ZHModuleComments 两家，靠 CreationTab
+//         限定排除）；再落空只记日志跳过（A 已拦取数）。对找
+//         到的类用 class_addMethod 加两只影子（只落该类，绝不
+//         用 ZHSwap 改这两个选择器——会落到 UIView 实现上污染
+//         全家；类已有自有实现致 addMethod 失败只跳过该影子记
+//         日志）：setHidden: 要 NO 时计数并改钉 YES（super 起
+//         点 = UIView 的 setHidden: IMP 直调，照 v3.11 写法）；
+//         didMoveToSuperview 先调 super（UIView IMP 直调），入
+//         父视图后计数、钉 hidden=YES 并 dispatch_async 主队
+//         列摘除（延迟摘除避开 addSubview 调用栈重入；摘除后
+//         再触发时 superview=nil、no-op 防循环）。
+//     诊断「横幅拦截」块加 v4.3 子块，放在 v3.12 子块之前
+//     （v3.12 子块无记录时会 return，放其后会被截断；v3.12 的
+//     return 本身保持不动）。其余功能（玻璃/纯黑/设置/二级页
+//     跟随/v3.10–3.12 拦截）逐字不动。
+//
 //// 纯黑背景口径（本轮静态定案，详见 PATCH_NOTES v3 段）：
 //   知乎颜色总发色点是 ZHThemeManage（ZHCoreTheme）：
 //     +colorWithName:ignoreNight: 先把名字经 performSelector 解析成 ZHColorModel 单例
@@ -340,6 +390,7 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <math.h>
+#import <stdlib.h> // v4.3：GuideBubbleView 类表扫描用 malloc/free
 #import <dlfcn.h>
 #import <execinfo.h>
 
@@ -2214,6 +2265,151 @@ static void ZP_Banner_zhidaTryShow(id self, SEL _cmd) {
     ZPCountBannerBlock312(self, _cmd);
 }
 
+// ---- v4.3 新增点（创作 tab 引导气泡 GuideBubbleView，与上三家分开计数）----
+// 背景见文件头 v4.3 段。两条漏斗：
+//   A 请求：GuideManager 经 ZHHTTPClient 的 ZHGET 取
+//     /content-distribution-core/bubble/common/show（全二进制该
+//     接口串唯一 xref 就在 GuideManager 取数函数内）。ZHSwap 该
+//     方法并保存原 IMP：命中 path 计数后直接 return nil、不调原
+//     实现、不调任何回调（无数据即无气泡、无频控状态待清理）；
+//     其余请求原样调原 IMP 透传——这是全局 HTTP 客户端，参数/
+//     返回值/block 必须逐一原样转发，path 非 NSString 也透传。
+//   B 展示：GuideBubbleView 若已被建出（服务端换接口/已有数据
+//     直显），给它加 setHidden:/didMoveToSuperview 两只影子钉死
+//     并摘除（影子细则见文件头 v4.3 段与安装函数注释）。
+static NSUInteger gGuideReqBlockCount = 0;   // A：请求拦截数
+static NSUInteger gGuideShowBlockCount = 0;  // B：展示拦截数（钉隐藏+摘除合并计次事件）
+static BOOL gGuideClassFound = NO;
+static BOOL gGuideReqHookInstalled = NO;
+static int gGuideShadowOk = 0;               // 应 2/2（类缺失/自有实现冲突时可为 0）
+static IMP gOrigGuideZHGET = NULL;
+static IMP gSuperGuideSetHidden = NULL;
+static IMP gSuperGuideDidMove = NULL;
+
+typedef id (*ZPGuideZHGET_t)(id, SEL, id, id, id, id);
+static id ZP_Guide_ZHGET(id self, SEL _cmd, id path, id params, id success, id failure) {
+    if ([path isKindOfClass:[NSString class]] &&
+        [(NSString *)path containsString:@"/content-distribution-core/bubble/common/show"]) {
+        gGuideReqBlockCount++;
+        return nil;
+    }
+    if (gOrigGuideZHGET)
+        return ((ZPGuideZHGET_t)gOrigGuideZHGET)(self, _cmd, path, params, success, failure);
+    return nil; // 原 IMP 缺失（安装失败）时不冒充成功：返回 nil 与拦下同形
+}
+
+// B 影子一：setHidden:——要显形（NO）时计数、一律改钉 YES；
+// super 起点用安装时解析的 UIView setHidden: IMP 直调（照
+// v3.11 ZP_Banner_winSetHidden 写法），解析不到退 objc_msgSendSuper。
+static void ZP_Guide_setHidden(id self, SEL _cmd, BOOL hidden) {
+    if (!hidden) gGuideShowBlockCount++;
+    if (gSuperGuideSetHidden) {
+        ((void (*)(id, SEL, BOOL))gSuperGuideSetHidden)(self, _cmd, YES);
+    } else {
+        struct objc_super sup = { self, class_getSuperclass(object_getClass(self)) };
+        ((void (*)(struct objc_super *, SEL, BOOL))objc_msgSendSuper)(&sup, _cmd, YES);
+    }
+}
+// B 影子二：didMoveToSuperview——先调 super（UIView IMP 直调），
+// 再在「已入父视图」时计数 + 钉 hidden=YES + 主队列异步摘除。
+// 异步摘除是为避开 addSubview 调用栈重入（GuideManager 是
+// addSubview 后 bringSubviewToFront 同步展示，在其调用栈内同步
+// removeFromSuperview 会改动父视图子视图数组、与调用方后续遍历
+// 冲突）；摘除后本视图 superview=nil，再触发本钩子即 no-op，
+// 不会循环。钉隐藏走 super IMP 直调、不经自身 setHidden: 影子，
+// 避免同一次展示被两只影子重复计数。
+static void ZP_Guide_didMoveToSuperview(id self, SEL _cmd) {
+    if (gSuperGuideDidMove) {
+        ((void (*)(id, SEL))gSuperGuideDidMove)(self, _cmd);
+    } else {
+        struct objc_super sup = { self, class_getSuperclass(object_getClass(self)) };
+        ((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&sup, _cmd);
+    }
+    UIView *v = (UIView *)self; // GuideBubbleView 为 UIView 子类（本体挂 ZHImageView/UIStackView 子视图，静态已核）
+    if (v.superview == nil) return;
+    gGuideShowBlockCount++;
+    if (gSuperGuideSetHidden) {
+        ((void (*)(id, SEL, BOOL))gSuperGuideSetHidden)(self, @selector(setHidden:), YES);
+    } else {
+        ((void (*)(id, SEL, BOOL))objc_msgSend)(self, @selector(setHidden:), YES);
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [v removeFromSuperview];
+    });
+}
+
+// GuideBubbleView 类定位：候选名直取 → 全类表一次性扫描。
+// 扫描判据：NSStringFromClass 后缀 GuideBubbleView 且含
+// CreationTab——同名类另有 ZHModuleTopic.GuideBubbleView 与
+// ZHModuleComments.CommentEditorGuideBubbleView，靠 CreationTab
+// 限定只命中 ZHApp 这一家（其 NSStringFromClass 为
+// ZHApp.CreationTab.GuideBubbleView）。26k 类一次性扫描在
+// +load 期可接受（仅安装时跑一次）。
+static Class ZPFindGuideBubbleClass(void) {
+    Class c = NSClassFromString(@"ZHApp.CreationTab.GuideBubbleView");
+    if (c) return c;
+    c = NSClassFromString(@"_TtCC5ZHApp11CreationTab15GuideBubbleView");
+    if (c) return c;
+    unsigned int total = (unsigned int)objc_getClassList(NULL, 0);
+    if (total == 0) return nil;
+    Class *list = (Class *)malloc(sizeof(Class) * total);
+    if (!list) return nil;
+    unsigned int filled = (unsigned int)objc_getClassList(list, (int)total);
+    unsigned int scan = filled < total ? filled : total; // 两次调用间类数若有变化，只扫已填充段
+    Class found = nil;
+    for (unsigned int i = 0; i < scan; i++) {
+        NSString *name = NSStringFromClass(list[i]);
+        if (name && [name hasSuffix:@"GuideBubbleView"] && [name containsString:@"CreationTab"]) {
+            found = list[i];
+            break;
+        }
+    }
+    free(list);
+    return found;
+}
+
+// v4.3 安装（由 ZPInstallBannerHooks 在 v3.12 点之后调用，随段4
+// 在 +load 安装）：A/B 两漏斗逐个独立装，一处缺失/失败只跳过该
+// 处、记日志，不拖累其余段。
+static void ZPInstallGuideBubbleHooks(void) {
+    // A 请求漏斗：ZHHTTPClient 自有 ZHGET（侦察已核类型
+    // @48@0:8@16@24@?32@?40、第一参为 path NSString），ZHSwap
+    // 只改该类自有实现；保存原 IMP 供透传。
+    Class httpCls = NSClassFromString(@"ZHHTTPClient");
+    if (httpCls) {
+        gOrigGuideZHGET = ZHSwap(httpCls, @selector(ZHGET:parameters:success:failure:),
+                                 (IMP)ZP_Guide_ZHGET);
+        gGuideReqHookInstalled = (gOrigGuideZHGET != NULL);
+        if (!gGuideReqHookInstalled)
+            NSLog(@"[zhplugin] install segment banner(v4.3): ZHGET swap failed");
+    } else NSLog(@"[zhplugin] install segment banner(v4.3): ZHHTTPClient missing, skip req funnel");
+    // B 展示漏斗：先备 super 起点（UIView 两方法的 IMP），再给
+    // GuideBubbleView 加两只影子。注意：绝不用 ZHSwap 改
+    // setHidden:/didMoveToSuperview——GuideBubbleView 未必有自有
+    // 实现，ZHSwap 会落到 UIView 的实现上、污染全 App 所有视图。
+    // 若该类已有自有实现致 class_addMethod 失败，只跳过该影子。
+    Class gbCls = ZPFindGuideBubbleClass();
+    if (!gbCls) {
+        NSLog(@"[zhplugin] install segment banner(v4.3): GuideBubbleView class not found, skip show funnel (req funnel still on)");
+        return;
+    }
+    gGuideClassFound = YES;
+    Method mHidden = class_getInstanceMethod([UIView class], @selector(setHidden:));
+    gSuperGuideSetHidden = mHidden ? method_getImplementation(mHidden) : NULL;
+    Method mMove = class_getInstanceMethod([UIView class], @selector(didMoveToSuperview));
+    gSuperGuideDidMove = mMove ? method_getImplementation(mMove) : NULL;
+    if (class_addMethod(gbCls, @selector(setHidden:), (IMP)ZP_Guide_setHidden, "v20@0:8B16"))
+        gGuideShadowOk++;
+    else
+        NSLog(@"[zhplugin] install segment banner(v4.3): setHidden: shadow failed on GuideBubbleView (own impl exists?), skip");
+    if (class_addMethod(gbCls, @selector(didMoveToSuperview), (IMP)ZP_Guide_didMoveToSuperview, "v16@0:8"))
+        gGuideShadowOk++;
+    else
+        NSLog(@"[zhplugin] install segment banner(v4.3): didMoveToSuperview shadow failed on GuideBubbleView (own impl exists?), skip");
+    NSLog(@"[zhplugin] install segment banner(v4.3): req=%d class=1 shadows=%d/2",
+          gGuideReqHookInstalled, gGuideShadowOk);
+}
+
 static void ZPAppendBannerDiag(NSMutableString *s) {
     [s appendFormat:@"横幅拦截（v3.10）: 已装=%@\n", gBannerHookInstalled ? @"YES" : @"NO"];
     if (!gBannerBlockCounts || gBannerBlockCounts.count == 0) {
@@ -2244,6 +2440,15 @@ static void ZPAppendBannerDiag(NSMutableString *s) {
         }
         [s appendFormat:@"  合计 = %lu\n", (unsigned long)total311];
     }
+    // v4.3 子块：创作引导气泡（GuideBubbleView）——类/请求点/
+    // 影子安装状态 + 请求/展示两漏斗分开计数。本块放在 v3.12
+    // 子块之前：v3.12 子块在无记录时会直接 return，若把 v4.3
+    // 块放它后面会被截断（v3.12 自身的 return 保持不动，仅调
+    // 整两块的拼接顺序）。
+    [s appendFormat:@"横幅拦截（v4.3 创作引导气泡）: 类已找到=%@ 请求点已装=%@ 影子=%d/2\n",
+     gGuideClassFound ? @"YES" : @"NO", gGuideReqHookInstalled ? @"YES" : @"NO", gGuideShadowOk];
+    [s appendFormat:@"  请求拦截（bubble/common/show） = %lu\n", (unsigned long)gGuideReqBlockCount];
+    [s appendFormat:@"  展示拦截（GuideBubbleView 钉隐藏/摘除） = %lu\n", (unsigned long)gGuideShowBlockCount];
     // v3.12 子块：直答冷启气泡入口（ZHZhidaTab
     // tryShowColdStartBubble）单独计数，与 FloatNotice 两表分开。
     [s appendFormat:@"横幅拦截（v3.12 直答冷启气泡）: 已装=%@\n", gBanner312Installed ? @"YES" : @"NO"];
@@ -2336,6 +2541,9 @@ static void ZPInstallBannerHooks(void) {
                 NSLog(@"[zhplugin] install segment banner(v3.12): tryShowColdStartBubble swap failed");
         } else NSLog(@"[zhplugin] install segment banner(v3.12): ZHZhidaTab missing, skip");
     }
+    // ---- v4.3 新增点：创作引导气泡（独立安装函数，状态自记，
+    // 不并入上面 ok/total 口径；与玻璃开关无关、常开）----
+    ZPInstallGuideBubbleHooks();
     gBannerHookInstalled = (ok > 0);
     NSLog(@"[zhplugin] install segment banner: swapped %d/%d installed=%d v311 %d/%d v312=%d",
           ok, total, gBannerHookInstalled, gBanner311Ok, gBanner311Total, gBanner312Installed);
