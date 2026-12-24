@@ -259,6 +259,16 @@
 //     纯黑/设置三行/二级页跟随隐藏/横幅拦截/长按兜底/原栏摘除
 //     保留作数据源，逐字不动。
 //
+//   v4.1（2026-12-24，v4 真机实测「很完美」，仅图标感觉偏小）：
+//     先量原版——ZHTabBarItemAppearance 便利 init 默认 imageSize
+//     24x24（imageTopMargin 8、titleTopMargin 4、标题字号 10），
+//     与 v4 图标框同为 24；但 tab 图标源文件（Tabbar_*.json
+//     Lottie）画布 28x28，「我的」头像原版约束 38x38 独占槽位
+//     （setupUI 写死常量），24 框在 192x62 胶囊里衬得显小。
+//     本版图标框 24→28（对齐图标源画布），头像圆角 12→14，
+//     整组 28+间隔3+标题13=44 在 62 高内居中：图标 y 11→9、
+//     标题 y 38→40，上下边距同为 9。其余逐字不动。
+//
 //// 纯黑背景口径（本轮静态定案，详见 PATCH_NOTES v3 段）：
 //   知乎颜色总发色点是 ZHThemeManage（ZHCoreTheme）：
 //     +colorWithName:ignoreNight: 先把名字经 performSelector 解析成 ZHColorModel 单例
@@ -672,8 +682,8 @@ static BOOL gNavUserTapped = NO;
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat w = self.bounds.size.width;
-    _iconView.frame = CGRectMake((w - 24) / 2, 11, 24, 24);
-    _titleLabel.frame = CGRectMake(0, 38, w, 13);
+    _iconView.frame = CGRectMake((w - 28) / 2, 9, 28, 28);
+    _titleLabel.frame = CGRectMake(0, 40, w, 13);
 }
 - (void)zpSetBar:(UIView *)bar model:(id)model {
     _bar = bar;
@@ -685,7 +695,7 @@ static BOOL gNavUserTapped = NO;
     if (_iconView.image != img) _iconView.image = img;
     if (tint && _iconView.tintColor != tint) _iconView.tintColor = tint;
     // 头像圆形、图标方形：只在形态变化时写 layer（幂等）
-    CGFloat want = avatar ? 12 : 0;
+    CGFloat want = avatar ? 14 : 0;
     if (_iconView.layer.cornerRadius != want) {
         _iconView.layer.cornerRadius = want;
         _iconView.layer.masksToBounds = avatar;
