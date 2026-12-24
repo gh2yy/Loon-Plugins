@@ -1,4 +1,4 @@
-// HPGlassBar v39 (2026-12-24) — 虎扑 8.1.9 液态玻璃悬浮底栏，分段控件借透镜路线。
+// HPGlassBar v40 (2026-12-24) — 虎扑 8.1.9 液态玻璃悬浮底栏，分段控件借透镜路线。
 // 基线：v69 包（v12.1 栏内逻辑 + HPSceneBridge + SDK27.2 戳），只换本 dylib。
 // 与 v12 的区别：删自绘透镜闪现与自建按钮触摸；触摸全归透明 UISegmentedControl，
 // 选中透镜/拖动放大/弹簧全是系统的，栏内只有一个焦点。图标/文字/红点沿用原按钮
@@ -327,22 +327,45 @@ static UIImage *HPClearImage(void) {
     return img;
 }
 
+// 去灰（v40）：分段控件内部 track/背景图层不清理会盖一层均匀灰（DDTabBar 量产
+// 做法：内部 UIImageView 除最后一只（透镜）外 alpha 置 0；其余非透镜子视图清底色）。
+// 内部层会在布局/状态变化时重建，故创建后异步清一次、每轮排版再清。
+static void HPClearSegmentedTrack(UISegmentedControl *seg) {
+    NSArray *subs = seg.subviews;
+    UIView *last = subs.lastObject;
+    for (UIView *v in subs) {
+        if (v == last) continue;
+        if ([v isKindOfClass:[UIImageView class]]) { v.alpha = 0.0; continue; }
+        if ([NSStringFromClass([v class]) containsString:@"Lens"]) continue;
+        v.backgroundColor = [UIColor clearColor];
+    }
+}
+
 static UISegmentedControl *HPMakeSegmented(UIView *bar, NSUInteger count) {
     NSMutableArray *items = [NSMutableArray array];
     for (NSUInteger i = 0; i < count; i++) [items addObject:@""];
     UISegmentedControl *seg = [[UISegmentedControl alloc] initWithItems:items];
     seg.momentary = NO;
     seg.backgroundColor = [UIColor clearColor];
+    seg.tintColor = [UIColor clearColor];
     [seg setBackgroundImage:HPClearImage() forState:UIControlStateNormal barMetrics:UIBarMetricsDefault];
     [seg setBackgroundImage:HPClearImage() forState:UIControlStateSelected barMetrics:UIBarMetricsDefault];
+    [seg setBackgroundImage:HPClearImage() forState:UIControlStateHighlighted barMetrics:UIBarMetricsDefault];
+    [seg setBackgroundImage:HPClearImage() forState:UIControlStateSelected | UIControlStateHighlighted barMetrics:UIBarMetricsDefault];
     [seg setDividerImage:HPClearImage() forLeftSegmentState:UIControlStateNormal
        rightSegmentState:UIControlStateNormal barMetrics:UIBarMetricsDefault];
-    // 选中槽底色沿 DDTabBar 量产口径：浅 黑15% / 深 黑20%，透镜形变与弹簧由系统画
+    [seg setDividerImage:HPClearImage() forLeftSegmentState:UIControlStateSelected
+       rightSegmentState:UIControlStateNormal barMetrics:UIBarMetricsDefault];
+    [seg setDividerImage:HPClearImage() forLeftSegmentState:UIControlStateNormal
+       rightSegmentState:UIControlStateSelected barMetrics:UIBarMetricsDefault];
+    // 选中槽底色降到接近透明（v39 黑15% 叠 track 灰过重）：浅 黑7% / 深 白18%，
+    // 让系统透镜靠折射与边缘自己显形，对齐点评清透观感
     seg.selectedSegmentTintColor = [UIColor colorWithDynamicProvider:^UIColor * _Nonnull(UITraitCollection * _Nonnull traits) {
         return traits.userInterfaceStyle == UIUserInterfaceStyleDark
-            ? [UIColor colorWithWhite:0.0 alpha:0.20]
-            : [UIColor colorWithWhite:0.0 alpha:0.15];
+            ? [UIColor colorWithWhite:1.0 alpha:0.18]
+            : [UIColor colorWithWhite:0.0 alpha:0.07];
     }];
+    dispatch_async(dispatch_get_main_queue(), ^{ HPClearSegmentedTrack(seg); });
     HPSegHandler *h = [[HPSegHandler alloc] init];
     h.bar = bar;
     h.lastRouted = -1;
@@ -457,6 +480,7 @@ static void HPLayoutSwiftBar(UIView *bar, Class btnCls) {
     seg.frame = CGRectMake(capX + 12, capY + 5, slotW * (CGFloat)btns.count, capH - 10);
     for (NSUInteger i = 0; i < btns.count; i++)
         [seg setWidth:slotW forSegmentAtIndex:i];
+    HPClearSegmentedTrack(seg); // v40 去灰：内部层重建后每轮排版重清
 
     for (NSUInteger i = 0; i < btns.count; i++) {
         UIView *orig = btns[i];
@@ -600,7 +624,7 @@ static void HPInstall(void) {
         gOrigObjcReload = HPSwap(gObjcBarCls, @selector(reloadImageAndTitles), (IMP)HP_ObjcBar_reload);
     }
     gInstalled = any;
-    NSLog(@"[HPGlass] v39 install: swiftBar=%@ swiftBtn=%@ objcBar=%@ installed=%d",
+    NSLog(@"[HPGlass] v40 install: swiftBar=%@ swiftBtn=%@ objcBar=%@ installed=%d",
           gSwiftBarCls, gSwiftBtnCls, gObjcBarCls, gInstalled);
 }
 
