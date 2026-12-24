@@ -390,7 +390,7 @@ static IMP HSDSwap(Class cls, SEL sel, IMP newImp, unsigned expectedArgs, const 
     if (!cls) { HSDLog(@"hook %s: class nil, skipped", label); return NULL; }
     Method m = class_getInstanceMethod(cls, sel);
     if (!m) { HSDLog(@"hook %s: missing %@ on %@", label, NSStringFromSelector(sel), NSStringFromClass(cls)); return NULL; }
-    unsigned argc = methodGetNumberOfArguments(m);
+    unsigned argc = method_getNumberOfArguments(m);
     const char *enc = method_getTypeEncoding(m);
     HSDLog(@"hook %s: %@ %@ types=%s argc=%u", label, NSStringFromClass(cls),
            NSStringFromSelector(sel), enc ? enc : "?", argc);
