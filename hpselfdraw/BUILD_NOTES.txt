@@ -1,0 +1,4 @@
+HPSelfDraw build notes
+- v0.1 source: HPSelfDraw.m (md5 64168beabba1b83abea45c68675adf7f after typo fix)
+- run #1 (7c3c994): clang failed on methodGetNumberOfArguments typo; fixed in 969a4843.
+- run #2 (969a484): GitHub runner acquisition failed (hosted runner capacity / internal error), no results pushed. This notes file is pushed to retrigger the workflow without changing the source.
