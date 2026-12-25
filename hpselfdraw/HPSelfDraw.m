@@ -1,4 +1,16 @@
-// HPSelfDraw-v1.12.m — 喂数版（feed-only）：底层补丁路线的数据面（v125 戳版 + 主程序 4 字节 NOP 专用）
+// HPSelfDraw-v1.13.m — 喂数版（feed-only）：底层补丁路线的数据面（v125 戳版 + 主程序 4 字节 NOP 专用）
+// v1.13 增量（对 v1.12 的唯一改动：新增文末「重按刷新转发」一节 +
+//   HSDInstall 里一行调用；底栏喂数本体、图标 25x25、信息流间距节
+//   与 v1.12 逐字不变）：用户定版 v141 后反馈「停在首页再点一次首页
+//   tab，不再回顶 + 自动下拉刷新」。retap-recon 定案——该行为的判定
+//   在容器 hp_tabbar:didSelectedAt: 里（拿记录的上次序号与本次比对，
+//   相同且栏未隐藏时调 Presenter 的 checkRefreshSubViewController，
+//   0.4s 防抖后找到当前页调 beginRefreshing = 回顶 + MJRefresh 头
+//   刷新）；这条链原版的唯一调用者是自建栏 didClickedWithButton:，
+//   装配被 NOP 后再无人喊。本节给容器类挂一层 tabBar:didSelectItem:，
+//   原 IMP 先原样跑完，再以被点 item 的序号 + 已捕获的数据栏补调
+//   容器自己的 hp_tabbar:didSelectedAt:——之后跑的全是虎扑原函数，
+//   本节不重写任何刷新逻辑、不记自有状态；转发全程 fail-silent。
 // v1.12 增量（对 v1.11 的唯一改动：底栏图标再缩小一点，用户定版 v140
 //   后反馈图标略大）：填充时 item 图标目标尺寸 28x28pt → 25x25pt
 //   （HSDResize28 改 HSDResize25，普通图/选中图同口径）；标题、标题
@@ -1005,6 +1017,115 @@ static void HSDInstallFeedGap(void) {
                                   (IMP)HSD_FeedGap_AvatarSetFrame, &gFeedGapAvatarSetFrameOrig, &gFeedGapAvatarHooked);
 }
 
+#pragma mark - 重按刷新转发（v1.13 新增；与喂数/间距两节独立）
+// RECON 定案（retap-recon/RECON.md，路线 1）：原版「停在当前 tab 再点
+// 一次 → 回顶 + 自动下拉刷新」的判定不在按钮点击处理里，而在容器
+// hp_tabbar:didSelectedAt:——它拿 ivar 里记录的上次序号与本次比对，
+// 相同且栏未隐藏时调 Presenter 的 checkRefreshSubViewController，
+// 后者（内含 0.4s 防抖）找到当前页调 beginRefreshing（首页列表页的
+// 实现 = 先回顶、再触发 MJRefresh 头刷新）。这条链在原版的唯一调用
+// 者是自建栏 didClickedWithButton:；装配被 NOP 后自建栏永不被触摸，
+// 三件套再无人喊——刷新逻辑一行没少，只是断在源头。
+// 本节做的唯一一件事：给容器类挂一层 tabBar:didSelectItem:——原 IMP
+// （UITabBarController 自己的选中处理）先原样跑完，再以「被点 item
+// 的序号 + 已捕获的数据栏 gDataBar」补调容器自己的
+// hp_tabbar:didSelectedAt:。补调之后跑的全是虎扑原函数（同序号比
+// 对、isHidden 门、0.4s 防抖、Presenter 遍历与刷新），本节不重写任
+// 何刷新逻辑、不记任何自有序号状态；且 did 本就应在每次用户选中时
+// 被调用，普通切 tab 时补调顺带把它的记录 ivar 与簿记同步回原设计
+// 的运行状态——状态机与原版同构。
+// 触发纯度：tabBar:didSelectItem: 是 UIKit 的用户点击入口，程序化
+// 切 tab 与深链跳转不经此路，不会误触发刷新（RECON 路线 1 口径）。
+// 安装口径（沿 feedgap 子视图 setFrame: 的加层法）：容器类自有此方
+// 法才换 IMP（RECON 容器 39 方法全表：未自有定义）；只有继承实现
+// 时给容器类 class_addMethod 加一层覆写、orig = 继承来的实现——绝
+// 不动 UITabBarController 父类方法表，其他 tab 控制器零影响。入口
+// 先查「方法已是本层 IMP」防自换自的递归陷阱；锁存只在全部成功后
+// 置位（沿 v1.4 卫生口径），HSDInstall 多次调用天然幂等。
+// 转发全程 fail-silent：原 IMP 永远先跑且不受转发影响；PATCH ABSENT
+// 守卫已锁存（补丁不在、原链自活）/ 数据栏未捕获 / item 为空或不在
+// 栏 items 内 / 序号越界 / 容器不响应 did 选择子——任一成立即静默
+// 跳过转发，不崩、不阻断选中、不半调。
+// 无递归：did 本体（RECON 全解码）只做比对、isHidden 检查、
+// Presenter 调用与簿记，绝不回调 tabBar:didSelectItem:；本层调原
+// IMP 走函数指针而非选择子自调，亦无自环。本节无日志、无定时器、
+// 无新增调度。
+
+static IMP gRetapOrig = NULL;
+static BOOL gRetapInstalled = NO;
+
+static void HSD_TabBar_DidSelectItem(id self, SEL _cmd, UITabBar *tabBar, UITabBarItem *item) {
+    // 原 IMP 先跑、原样：系统栏的选中处理（切 VC、重按弹栈等）一行不改。
+    if (gRetapOrig) ((void (*)(id, SEL, id, id))gRetapOrig)(self, _cmd, tabBar, item);
+    @try {
+        if (gPatchAbsent) return;   // 守卫锁存 = 补丁不在：原链自活，本层整体 inert
+        if (!tabBar || !item) return;
+        if (!gDataBar) return;      // 数据栏未捕获：无栏可传，跳过
+        // 序号取自被点 item 本身（RECON 口径：勿事后读控制器的当前
+        // 选中序号——重按时它不变、新选时原 IMP 后已更新，语义都不
+        // 是「被点的是哪个」）。
+        NSInteger index = NSNotFound;
+        NSArray *items = tabBar.items;
+        if (items) index = (NSInteger)[items indexOfObject:item];
+        if (index == NSNotFound) {
+            // 兜底：按各子 VC 的 tabBarItem 同一性比对。
+            NSArray *vcs = [(UITabBarController *)self viewControllers];
+            for (NSUInteger i = 0; i < vcs.count; i++) {
+                if (((UIViewController *)vcs[i]).tabBarItem == item) { index = (NSInteger)i; break; }
+            }
+        }
+        if (index == NSNotFound) return;
+        if (items && index >= (NSInteger)items.count) return;
+        SEL didSel = sel_registerName("hp_tabbar:didSelectedAt:");
+        if (![self respondsToSelector:didSel]) return;
+        // 落点即容器自己的 did：三件套钩子在位时先经其捕获口（同栏
+        // 指针、指针未变即无副作用）再入虎扑原 IMP，不在位则直达原
+        // IMP——两种情况原逻辑都恰好跑一次。
+        ((void (*)(id, SEL, id, NSInteger))objc_msgSend)(self, didSel, gDataBar, index);
+    } @catch (NSException *e) {
+        (void)e; // 静默：转发失败只等于这次重按没接上，选中已由原 IMP 完成
+    }
+}
+
+static void HSDInstallRetap(void) {
+    if (gRetapInstalled) return;
+    if (!gContainerCls) return;
+    SEL sel = @selector(tabBar:didSelectItem:);
+    // 防自换自：方法若已是本层 IMP（重复安装的异常路径），orig 必然
+    // 已在同流程里存好，直接锁存返回，绝不把自己当 orig 再换一次。
+    Method dm = HSDDirectMethod(gContainerCls, sel);
+    if (dm && method_getImplementation(dm) == (IMP)HSD_TabBar_DidSelectItem) {
+        gRetapInstalled = YES;
+        return;
+    }
+    Method m = class_getInstanceMethod(gContainerCls, sel);
+    if (!m) return; // 继承链上无此方法：无从加层，静默放弃（转发永不发生）
+    unsigned argc = method_getNumberOfArguments(m);
+    char *rt = method_copyReturnType(m);
+    int a1 = -1, a2 = -1;
+    if (argc >= 3) { char *t = method_copyArgumentType(m, 2); a1 = HSDClassifyType(t); free(t); }
+    if (argc >= 4) { char *t = method_copyArgumentType(m, 3); a2 = HSDClassifyType(t); free(t); }
+    BOOL sigOK = (argc == 4 && a1 == 1 && a2 == 1 && rt && strcmp(rt, "v") == 0);
+    if (rt) free(rt);
+    if (!sigOK) return;
+    IMP orig = NULL;
+    if (dm) {
+        // 容器自有定义：直接换 IMP，作用域仅限容器类自有方法表。
+        orig = HSDSwap(gContainerCls, sel, (IMP)HSD_TabBar_DidSelectItem, 4, "retap");
+        if (!orig || orig == (IMP)HSD_TabBar_DidSelectItem) return;
+    } else {
+        // 只有继承实现（UITabBarController）：给容器类加一层覆写，
+        // orig = 继承来的实现；父类方法表不动。
+        orig = class_getMethodImplementation(gContainerCls, sel);
+        if (!orig) return;
+        const char *types = method_getTypeEncoding(m);
+        if (!types) types = "v@:@@";
+        if (!class_addMethod(gContainerCls, sel, (IMP)HSD_TabBar_DidSelectItem, types)) return;
+    }
+    gRetapOrig = orig;
+    gRetapInstalled = YES; // 锁存最后置位：任一环失败可被后续 HSDInstall 重试
+}
+
 #pragma mark - 安装
 
 static BOOL gInstalled = NO;
@@ -1015,6 +1136,7 @@ static void HSDInstall(void) {
     if (!gSwiftBtnCls) gSwiftBtnCls = HPFindClass(@"_TtC4HPUI16HPUITabBarButton", @"HPUITabBarButton", @[]);
     if (!gContainerCls) gContainerCls = HPFindClass(@"HPContainerTabBarViewController", @"HPContainerTabBarViewController", @[]);
     if (gContainerCls) HSDInstallTrio();
+    if (gContainerCls) HSDInstallRetap(); // v1.13 新增：重按刷新转发（独立一节，幂等；须在类解析后）
     if (gSwiftBarCls) HSDInstallUpdateHook();
     HSDInstallFeedGap(); // v1.3 新增 / v1.8 多点钉帧 / v1.11 守卫修正+五类：信息流头像间距修正（独立一节，幂等）
     if (!gInstalled && gSwiftBarCls && gContainerCls) gInstalled = YES;
