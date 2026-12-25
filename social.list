@@ -1,7 +1,7 @@
 # social - Loon remote rule
 # Restored from Lane former Social component (now merged into proxy-services):
 # v2fly category-social-media-!cn + discord + reddit + whatsapp + pinterest
-# Source: v2fly/domain-list-community, generated 2026-12-24. Policy assigned on import (policy=social).
+# Source: v2fly/domain-list-community. Policy assigned on import (policy=Social).
 DOMAIN,adblogger.vk.com
 DOMAIN,adblogger.vk.ru
 DOMAIN,ads.vk.com
@@ -633,6 +633,7 @@ DOMAIN-SUFFIX,redditmedia.com
 DOMAIN-SUFFIX,redditspace.com
 DOMAIN-SUFFIX,redditstatic.com
 DOMAIN-SUFFIX,redditstatus.com
+DOMAIN-SUFFIX,reddituploads.com
 DOMAIN-SUFFIX,redkix.com
 DOMAIN-SUFFIX,shopfacebook.com
 DOMAIN-SUFFIX,sportsfacebook.com
