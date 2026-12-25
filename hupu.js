@@ -1,7 +1,8 @@
 // 虎扑 - 去开屏与信息流广告、去首页热榜频道、详情页离线包换黑包、去首页游戏推广卡（底部栏不动：位置写死的发布键，插件层无解）
 // 原作者：gh2yy
-// 修改日期：2026-11-27
+// 修改日期：2026-12-25
 // 修改日志：
+// - 2026-12-25 Muse：getBottomNav 分支新增删 deeptalk（深聊）tab（开关 hide_deeptalk_tab 默认开，脚本升 ?v=13）。起因：改包 v129 把版本号伪装成 8.2.81 后，服务端底栏清单多下发一项深聊，而 8.1.9 包里没有深聊功能代码、点开空白，用户拍板藏掉。判据 code=deeptalk 或 link 含 deepTalk；与原 post/score 删除共用同一过滤与 navVersion 顺延。离线已用抓包 620 真实响应验过（删后剩 home/bbs/more 三项）、关开关与无深聊条目两种情况均为原样放行，待真机冷启动确认。
 // - 2026-10-30 Muse：脚本按 URL 分发处理各接口。getBottomNav：底部清单 5 项删 post 与 score，navVersion 顺延标记防按版本跳过；第 3 位动作键逻辑写死在 App 代码内，插件层试过 type/order/顺序均无效，已由改包修复，须配合改包版使用。init：clientLevelOneNavV2 删 en 为 hotRank 的热榜项。帖子详情页是随包下发的离线 H5（frontendofflinepkg 的 bbs-detailapp-opg 包），脚本改写该接口的升级清单，把详情包的下载地址与 md5 换成本仓库的改色包（深色变量改 OLED 黑）；另有一段 bbs-m-web 主题 CSS 改写，作用于 m.hupu.com 网页版（详情页不走它）。basketballapi/news/v3/tab（tagCode=nba）：入口清单删「战术百科」与「2K手游」，保留赛程、数据、主队。
 // - 2026-11-21 Muse：新增 getRecommendList 游戏推广卡过滤（服务器文案特征法，原独立插件 hupu-gamecard 合并进来，命中弹通知报标题）。
 // - 2026-11-25 Muse：v1 真机漏检（鬼杀队卡再现、无通知）。二进制 Swift 元数据定案游戏卡模型 HCHomeRecommendGameItemModel 独有键 actionButtonTitle/actionButtonScheme/actionLabelName，v2 改以结构键为主判据（命中任一即删）、文案组为备判据。
@@ -231,11 +232,24 @@
     }
 
     // 底部栏：getBottomNav 清单删 post 与 score（用户已回旧改包版，改包内有第 3 位修正；商店版删项会错位、勿用）
+    // 2026-12-25：另删 deeptalk（深聊）——8.1.9 包伪装成 8.2.81 后，服务端按新版清单下发此项（抓包 620 实证：
+    // code=deeptalk、link=huputiyu://deepTalk/home），但 8.1.9 二进制里没有深聊实现（deepTalk 相关字符串 0 命中，
+    // 8.2.81 有 849 处），点开是空白页，用户拍板藏掉回到 3 个 tab。开关 hide_deeptalk_tab 默认开。
     var normals = obj && obj.result && obj.result.normals;
     if (!normals || !Array.isArray(normals.navItems)) { $done({}); return; }
+    var hideDeepTalk = true;
+    if (typeof $argument !== 'undefined' && $argument !== null) {
+      if (Array.isArray($argument)) hideDeepTalk = ($argument[0] !== false && $argument[0] !== 'false');
+      else if (typeof $argument === 'object') hideDeepTalk = ($argument.hide_deeptalk_tab !== false && $argument.hide_deeptalk_tab !== 'false');
+      else hideDeepTalk = ($argument !== false && $argument !== 'false');
+    }
     var before = normals.navItems.length;
     normals.navItems = normals.navItems.filter(function (it) {
-      return it && it.code !== 'post' && it.code !== 'score';
+      if (!it) return false;
+      if (it.code === 'post' || it.code === 'score') return false;
+      if (hideDeepTalk && (it.code === 'deeptalk' ||
+        (typeof it.link === 'string' && it.link.indexOf('deepTalk') !== -1))) return false;
+      return true;
     });
     if (normals.navItems.length === before) { $done({}); return; }
     if (obj.result.navVersion) obj.result.navVersion = String(obj.result.navVersion).replace(/\d+$/, function (n) { return String(parseInt(n, 10) + 30); }) + String(normals.navItems.length);
