@@ -1,3 +1,21 @@
+// HPSelfDraw-v1.5.m — 诊断版（DIAGNOSTIC）：v1.4 全部逻辑 + 恢复 v1.1 诊断设施（用户点名要回日志导出）
+// v1.5 增量（对 v1.4 的唯一改动：诊断设施全量恢复，功能逻辑逐字不变）：
+//   v1.3/v1.4 在真机上底栏全空、纯代码理论已穷尽，用户明确要求下个包
+//   把日志导出带回来——本版的存在目的就是取证，不是修复。恢复内容：
+//   ① v1.1 日志核心原样：内存日志（序号 + 相对启动秒数）+ 沙盒文件
+//     落盘（Documents/HPSelfDraw-v1.5-log.txt，0.5s 去抖刷盘）+ NSLog 镜像；
+//   ② v1.1 悬浮导出按钮原样（key window 右缘中部「导出」，点按复制
+//     全量日志到剪贴板、按钮变「已复制」1.2s）；另在启动链每步顺带
+//     确保按钮在位、回前台通知重挂；
+//   ③ 填充链每个决策门逐门记日志：安装序列与各类解析、三个钩子
+//     （update / 三件套 / 间距）的安装结果、数据栏捕获（时点 + 指针 +
+//     来源）、每次填充尝试的触发源与逐门结果（容器 / 数据栏 / 系统栏 /
+//     PATCH 守卫 / 落定期 / 计数 / 逐按钮 title+图就绪 / allReady 判定 /
+//     签名 / 写入数 / 成功签名）、启动链每步快照（elapsed + 全部门状态）
+//     与终止原因、自愈链调度与耗尽、颜色回读结论、间距首调一发日志；
+//   ④ v1.2 起的「无日志 / 无文件 I/O / 无剪贴板 / 无悬浮按钮」禁区
+//     本版经用户点名豁免；其余禁区（不直写系统栏 items/selectedItem、
+//     不写容器 tabBar、无换装/藏栏/保险丝、无常驻定时器）全保留。
 // HPSelfDraw-v1.4.m — 喂数版（feed-only）：底层补丁路线的数据面（v125 戳版 + 主程序 4 字节 NOP 专用）
 // v1.4 增量（对 v1.3 的改动仅三处，均为「空栏」定案修复，底栏喂数本体与
 //   信息流间距节逐字不变）：EMPTYBAR-RECON 定案——v1.2 的有界启动序列
@@ -62,7 +80,8 @@
 //   直接返回，绝不写任何东西）。
 // 硬禁区（审计以 grep 作证）：不写容器 tabBar（无 setValue:forKeyPath:、
 //   无 setTabBar:）、不对任何栏调 setHidden:/写 hidden、无保险丝/恢复
-//   逻辑、无 HPSceneBridge、无文件 I/O、无剪贴板、无常驻定时器。
+//   逻辑、无 HPSceneBridge、无常驻定时器。（文件 I/O / 剪贴板 / 悬浮
+//   按钮三项自 v1.5 起为诊断设施，经用户点名恢复，不再属禁区。）
 // 纯运行时 swizzle（method_setImplementation，沿 v0.1 的 HSDSwap 风格），
 //   无 substrate 依赖。本文件按 MRC 编写。
 
@@ -71,17 +90,66 @@
 #import <objc/message.h>
 #import <string.h>
 
-#pragma mark - 计时（仅供落定/启动窗判据；v1.2 起无任何日志设施）
+#pragma mark - 日志核心（v1.5 恢复 v1.1 原样：内存日志 + 沙盒落盘 + NSLog 镜像）
+// 与 v1.1 的唯一差异：HSDLog 入口先 HSDEnsureLog() 惰性建核（v1.1 靠
+// HSDInstall 首行建核，早期日志可能丢；本版 +load 首行即建核，一条不丢），
+// 以及日志文件名按版号为 HPSelfDraw-v1.5-log.txt。计时 HSDElapsed 沿
+// v1.1 的 NSDate 口径（v1.4 的 CFAbsoluteTime 口径等价，落定/启动窗
+// 判据不变）；HSDEnsureStart 保留为兼容垫片（v1.4 调用点不变）。
 
-static CFAbsoluteTime gStartAbs = 0;
+static NSMutableString *gLog = nil;          // 进程内单例，永不释放（MRC 下刻意）
+static NSDate *gStart = nil;
+static long gSeq = 0;
+static BOOL gWritePending = NO;
 
-static void HSDEnsureStart(void) {
-    if (!gStartAbs) gStartAbs = CFAbsoluteTimeGetCurrent();
+static void HSDEnsureLog(void) {
+    if (!gLog) gLog = [[NSMutableString alloc] init];
+    if (!gStart) gStart = [[NSDate alloc] init];
 }
 
+static void HSDEnsureStart(void) { HSDEnsureLog(); }
+
 static double HSDElapsed(void) {
-    HSDEnsureStart();
-    return (double)(CFAbsoluteTimeGetCurrent() - gStartAbs);
+    HSDEnsureLog();
+    return gStart ? [[NSDate date] timeIntervalSinceDate:gStart] : 0;
+}
+
+static NSString *HSDocPath(void) {
+    NSArray *dirs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+    NSString *base = dirs.count ? dirs[0] : NSTemporaryDirectory();
+    return [base stringByAppendingPathComponent:@"HPSelfDraw-v1.5-log.txt"];
+}
+
+static void HSDWriteFileNow(void) {
+    @synchronized (gLog) {
+        @try { [gLog writeToFile:HSDocPath() atomically:YES encoding:NSUTF8StringEncoding error:nil]; }
+        @catch (NSException *e) { }
+    }
+}
+
+static void HSDScheduleWrite(void) {
+    if (gWritePending) return;
+    gWritePending = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        gWritePending = NO;
+        HSDWriteFileNow();
+    });
+}
+
+// 所有诊断输出走这里：带序号 + 相对启动秒数。
+static void HSDLog(NSString *fmt, ...) {
+    HSDEnsureLog();
+    va_list ap; va_start(ap, fmt);
+    NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:ap];
+    va_end(ap);
+    @synchronized (gLog) {
+        double t = gStart ? [[NSDate date] timeIntervalSinceDate:gStart] : 0;
+        [gLog appendFormat:@"[#%ld +%.2fs] %@\n", ++gSeq, t, msg];
+    }
+    NSLog(@"[HPSD] %@", msg);
+    [msg release];
+    HSDScheduleWrite();
 }
 
 #pragma mark - 工具（HPFindClass / HPGetObj 与 v0.1 同款）
@@ -111,6 +179,14 @@ static id HPGetObj(id obj, NSString *selName) {
     return ((id (*)(id, SEL))objc_msgSend)(obj, s);
 }
 
+// v1.5 恢复（导出按钮用，沿 v1.1）。
+static UIWindow *HSDKeyWindow(void) {
+    UIWindow *kw = nil;
+    for (UIWindow *w in [UIApplication sharedApplication].windows) if (w.isKeyWindow) { kw = w; break; }
+    if (!kw) kw = [UIApplication sharedApplication].windows.lastObject;
+    return kw;
+}
+
 #pragma mark - 类（安装时解析）
 
 static Class gSwiftBarCls = nil;   // _TtC4HPUI10HPUITabBar
@@ -137,16 +213,78 @@ static NSArray *HSDSortedButtons(UIView *bar) {
     return all;
 }
 
+#pragma mark - 导出按钮（唯一新增 UI，v1.5 恢复 v1.1 原样）
+
+@interface HPSDExportHandler : NSObject
+@property (nonatomic, assign) UIButton *btn;
+- (void)onExport:(UIButton *)sender;
+@end
+
+static HPSDExportHandler *gExportHandler = nil;
+
+@implementation HPSDExportHandler
+- (void)onExport:(UIButton *)sender {
+    NSString *full = nil;
+    @synchronized (gLog) { full = [gLog copy]; }
+    NSUInteger len = full.length;
+    if (len) [UIPasteboard generalPasteboard].string = full;
+    [full release];
+    [sender setTitle:@"已复制" forState:UIControlStateNormal];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [sender setTitle:@"导出" forState:UIControlStateNormal];
+    });
+    HSDLog(@"export button tapped: log copied to pasteboard (%lu chars)", (unsigned long)len);
+}
+@end
+
+//  plain UIButton 直接挂 key window：不建覆盖窗口、不加全屏视图，按钮以外区域触摸与它无关。
+//  key window 变了就摘旧挂新，同一 window 里绝不重复加。
+static void HSDEnsureExportButton(void) {
+    UIWindow *kw = HSDKeyWindow();
+    if (!kw) return;
+    if (!gExportHandler) gExportHandler = [[HPSDExportHandler alloc] init]; // 单例，永不释放
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        NSMutableArray *found = [NSMutableArray array];
+        for (UIView *v in w.subviews) if (v.tag == 0x48504558) [found addObject:v];
+        for (UIView *v in found) if (w != kw || v != found.firstObject) [v removeFromSuperview];
+    }
+    UIButton *btn = (UIButton *)[kw viewWithTag:0x48504558];
+    if (!btn) {
+        btn = [UIButton buttonWithType:UIButtonTypeCustom];
+        btn.tag = 0x48504558;
+        btn.frame = CGRectMake(kw.bounds.size.width - 50, kw.bounds.size.height * 0.45, 44, 44);
+        btn.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin |
+                               UIViewAutoresizingFlexibleTopMargin |
+                               UIViewAutoresizingFlexibleBottomMargin;
+        btn.backgroundColor = [UIColor colorWithWhite:0 alpha:0.45];
+        btn.layer.cornerRadius = 22;
+        btn.titleLabel.font = [UIFont systemFontOfSize:11];
+        [btn setTitle:@"导出" forState:UIControlStateNormal];
+        [btn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        [btn addTarget:gExportHandler action:@selector(onExport:) forControlEvents:UIControlEventTouchUpInside];
+        [kw addSubview:btn];
+        HSDLog(@"export button attached to window %p", (void *)kw);
+    }
+    gExportHandler.btn = btn;
+    [kw bringSubviewToFront:btn];
+}
+
 #pragma mark - 换 IMP 工具（沿 v0.1/v0.5 HSDSwap）
 
-// 类/方法不存在或（expectedArgs 非 0 时）参数个数不符，一律静默跳过；返回原 IMP。
+// 方法不存在记 missing；expectedArgs 非 0 时参数个数不符记 mismatch 跳过；打类型编码；返回原 IMP。
 static IMP HSDSwap(Class cls, SEL sel, IMP newImp, unsigned expectedArgs, const char *label) {
-    (void)label; // v1.1 仅用于日志标签，v1.2 无日志，保留形参维持调用点不变
-    if (!cls) return NULL;
+    if (!cls) { HSDLog(@"hook %s: class nil, skipped", label); return NULL; }
     Method m = class_getInstanceMethod(cls, sel);
-    if (!m) return NULL;
+    if (!m) { HSDLog(@"hook %s: missing %@ on %@", label, NSStringFromSelector(sel), NSStringFromClass(cls)); return NULL; }
     unsigned argc = method_getNumberOfArguments(m);
-    if (expectedArgs && argc != expectedArgs) return NULL;
+    const char *enc = method_getTypeEncoding(m);
+    HSDLog(@"hook %s: %@ %@ types=%s argc=%u", label, NSStringFromClass(cls),
+           NSStringFromSelector(sel), enc ? enc : "?", argc);
+    if (expectedArgs && argc != expectedArgs) {
+        HSDLog(@"hook %s: argcount mismatch (expected %u), SKIPPED", label, expectedArgs);
+        return NULL;
+    }
     return method_setImplementation(m, newImp);
 }
 
@@ -185,6 +323,7 @@ static int HSDClassifyType(const char *t) {
 static UITabBarController *gContainer = nil; // 找到后 retain（根 VC，进程级寿命；刻意持有）
 static UITabBar *gDataBar = nil;             // retained：当前数据来源自建栏（容器属性里那条孤儿栏）；指针一变即虎扑重建
 static BOOL gPatchAbsent = NO;               // PATCH ABSENT 锁存：置位后填充一律直接返回、永不写任何东西
+static BOOL gStockClassNoted = NO;           // v1.5 恢复：系统栏类名非 UITabBar 本尊的提示只记一次（纯诊断）
 static NSString *gLastFillSig = nil;         // retained：上一次完整填充的数据签名（幂等判据）
 // 重建落定：数据栏换人即置位，此后填充一律推迟到最后一轮
 // updateButton 之后 0.3s（gSettleDeadline 随每轮调度顺延）；一次填充
@@ -205,7 +344,8 @@ static void HSDInstall(void);                        // 前置声明：启动序
 static void HSDAttemptFill(const char *via);         // 前置声明：v1.4 自愈再试共用
 
 #pragma mark - 容器 hp_tabbar:* 三件套（沿 v0.9，签名运行时定型，通用 IMP 转调）
-// 只原样转调 orig（v1.1 的日志已删）。VO/VOI 形态的参数即自建栏实例
+// 原样转调 orig；v1.5 恢复 v1.1 的逐调用日志（参数指针/类名/返回值全记）。
+// VO/VOI 形态的参数即自建栏实例
 //（v0.9 真机实录），作数据栏指针的第二捕获口：参数过自建栏类校验才
 // 交给 HSDNoteDataBar；捕获到新数据栏时顺带调度一次填充。
 
@@ -228,7 +368,9 @@ static HSDTrioEntry gTrio[HSD_TRIO_MAX];
 static int gTrioCount = 0;
 static BOOL gTrioInstalled = NO;
 
+static int gTrioCalls = 0; // v1.5 诊断：三件套钩子总调用数（HSDFindTrio 是每个三件套 IMP 的唯一公共入口，借道计数）
 static HSDTrioEntry *HSDFindTrio(SEL cmd) {
+    gTrioCalls++;
     for (int i = 0; i < gTrioCount; i++) if (gTrio[i].sel == cmd) return &gTrio[i];
     return NULL;
 }
@@ -244,61 +386,65 @@ static void HSDCaptureFromTrio(id a) {
 
 static void HSD_Trio_V0(id self, SEL _cmd) {
     HSDTrioEntry *e = HSDFindTrio(_cmd);
-    
+    HSDLog(@"TRIO %@ called", NSStringFromSelector(_cmd));
     if (e && e->orig) ((void (*)(id, SEL))e->orig)(self, _cmd);
 }
 static BOOL HSD_Trio_B0(id self, SEL _cmd) {
     HSDTrioEntry *e = HSDFindTrio(_cmd);
     BOOL r = e && e->orig ? ((BOOL (*)(id, SEL))e->orig)(self, _cmd) : YES;
-    
+    HSDLog(@"TRIO %@ called -> %d", NSStringFromSelector(_cmd), r ? 1 : 0);
     return r;
 }
 static void HSD_Trio_VI(id self, SEL _cmd, NSInteger a) {
     HSDTrioEntry *e = HSDFindTrio(_cmd);
-    
+    HSDLog(@"TRIO %@ idx=%ld", NSStringFromSelector(_cmd), (long)a);
     if (e && e->orig) ((void (*)(id, SEL, NSInteger))e->orig)(self, _cmd, a);
 }
 static BOOL HSD_Trio_BI(id self, SEL _cmd, NSInteger a) {
     HSDTrioEntry *e = HSDFindTrio(_cmd);
     BOOL r = e && e->orig ? ((BOOL (*)(id, SEL, NSInteger))e->orig)(self, _cmd, a) : YES;
-    
+    HSDLog(@"TRIO %@ idx=%ld -> %d", NSStringFromSelector(_cmd), (long)a, r ? 1 : 0);
     return r;
 }
 static void HSD_Trio_VO(id self, SEL _cmd, id a) {
     HSDTrioEntry *e = HSDFindTrio(_cmd);
-    
+    HSDLog(@"TRIO %@ arg=%p class=%@", NSStringFromSelector(_cmd), (void *)a,
+           a ? NSStringFromClass([a class]) : @"(nil)");
     HSDCaptureFromTrio(a);
     if (e && e->orig) ((void (*)(id, SEL, id))e->orig)(self, _cmd, a);
 }
 static BOOL HSD_Trio_BO(id self, SEL _cmd, id a) {
     HSDTrioEntry *e = HSDFindTrio(_cmd);
     BOOL r = e && e->orig ? ((BOOL (*)(id, SEL, id))e->orig)(self, _cmd, a) : YES;
-    
+    HSDLog(@"TRIO %@ arg=%p class=%@ -> %d", NSStringFromSelector(_cmd), (void *)a,
+           a ? NSStringFromClass([a class]) : @"(nil)", r ? 1 : 0);
     HSDCaptureFromTrio(a);
     return r;
 }
 static void HSD_Trio_VOI(id self, SEL _cmd, id a, NSInteger b) {
     HSDTrioEntry *e = HSDFindTrio(_cmd);
-    
+    HSDLog(@"TRIO %@ arg=%p class=%@ idx=%ld", NSStringFromSelector(_cmd), (void *)a,
+           a ? NSStringFromClass([a class]) : @"(nil)", (long)b);
     HSDCaptureFromTrio(a);
     if (e && e->orig) ((void (*)(id, SEL, id, NSInteger))e->orig)(self, _cmd, a, b);
 }
 static BOOL HSD_Trio_BOI(id self, SEL _cmd, id a, NSInteger b) {
     HSDTrioEntry *e = HSDFindTrio(_cmd);
     BOOL r = e && e->orig ? ((BOOL (*)(id, SEL, id, NSInteger))e->orig)(self, _cmd, a, b) : YES;
-    
+    HSDLog(@"TRIO %@ arg=%p class=%@ idx=%ld -> %d", NSStringFromSelector(_cmd), (void *)a,
+           a ? NSStringFromClass([a class]) : @"(nil)", (long)b, r ? 1 : 0);
     HSDCaptureFromTrio(a);
     return r;
 }
 static void HSD_Trio_VII(id self, SEL _cmd, NSInteger a, NSInteger b) {
     HSDTrioEntry *e = HSDFindTrio(_cmd);
-    
+    HSDLog(@"TRIO %@ a=%ld b=%ld", NSStringFromSelector(_cmd), (long)a, (long)b);
     if (e && e->orig) ((void (*)(id, SEL, NSInteger, NSInteger))e->orig)(self, _cmd, a, b);
 }
 static BOOL HSD_Trio_BII(id self, SEL _cmd, NSInteger a, NSInteger b) {
     HSDTrioEntry *e = HSDFindTrio(_cmd);
     BOOL r = e && e->orig ? ((BOOL (*)(id, SEL, NSInteger, NSInteger))e->orig)(self, _cmd, a, b) : YES;
-    
+    HSDLog(@"TRIO %@ a=%ld b=%ld -> %d", NSStringFromSelector(_cmd), (long)a, (long)b, r ? 1 : 0);
     return r;
 }
 
@@ -337,7 +483,7 @@ static void HSDInstallTrio(void) {
         const char *name = candidates[ci];
         SEL sel = sel_registerName(name);
         Method m = HSDDirectMethod(gContainerCls, sel);
-        if (!m) {  continue; }
+        if (!m) { HSDLog(@"TRIO absent %s", name); continue; }
         unsigned argc = method_getNumberOfArguments(m);
         char *ret = method_copyReturnType(m);
         int retKind = 2; // 0=void 1=BOOL 2=其他
@@ -358,7 +504,8 @@ static void HSDInstallTrio(void) {
             else if (argc == 4 && a1 == 0 && a2 == 0) kind = b ? TK_BII : TK_VII;
         }
         if (kind < 0 || gTrioCount >= HSD_TRIO_MAX) {
-            
+            HSDLog(@"TRIO skip %s: unsupported signature ret=%s argc=%u a1=%d a2=%d (or table full)",
+                   name, ret ? ret : "?", argc, a1, a2);
             if (ret) free(ret);
             continue;
         }
@@ -368,7 +515,12 @@ static void HSDInstallTrio(void) {
         gTrioCount++;
         IMP orig = HSDSwap(gContainerCls, sel, HSDTrioIMPForKind(kind), 0, "trio");
         e->orig = orig;
-        if (!orig) gTrioCount--; // 换 IMP 失败：撤销登记
+        if (orig) {
+            HSDLog(@"TRIO hooked %s ret=%s argc=%u kind=%d", name, ret ? ret : "?", argc, kind);
+        } else {
+            gTrioCount--; // 换 IMP 失败：撤销登记
+            HSDLog(@"TRIO hook FAILED %s", name);
+        }
         if (ret) free(ret);
     }
 }
@@ -405,6 +557,7 @@ static BOOL HSDEnsureContainer(void) {
     UIViewController *found = HSDFindContainer();
     if (!found) return NO;
     gContainer = (UITabBarController *)[found retain];
+    HSDLog(@"CONTAINER found ptr=%p class=%@", (void *)found, NSStringFromClass([found class]));
     return YES;
 }
 
@@ -416,7 +569,6 @@ static BOOL HSDEnsureContainer(void) {
 // 无轮询下的重建侦测：重建后的新栏必然经 updateButton 轮次或三件套
 // 参数到达本函数，指针比对即判据，不需要任何周期性检查。
 static void HSDNoteDataBar(id bar, const char *src) {
-    (void)src; // v1.1 仅用于日志来源标记，v1.2 无日志，保留形参维持调用点不变
     if (!bar || !gSwiftBarCls || ![bar isKindOfClass:gSwiftBarCls]) return;
     if (gDataBar == (UITabBar *)bar) return;
     BOOL rebuild = (gDataBar != nil);
@@ -429,6 +581,9 @@ static void HSDNoteDataBar(id bar, const char *src) {
         // 0.3s。截止点由 HSDScheduleFill 随每轮调度顺延。
         gSettleMode = YES;
         gSettleDeadline = HSDElapsed() + 0.3;
+        HSDLog(@"REFILL newBar=%p (custom bar rebuilt; settle mode on, refill deferred until rebuild settles, via=%s)", (void *)bar, src);
+    } else {
+        HSDLog(@"BARSRC dataBar=%p via=%s", (void *)bar, src);
     }
 }
 
@@ -440,13 +595,22 @@ static void HSDNoteDataBar(id bar, const char *src) {
 
 #pragma mark - 标题色（沿 v0.9 HSDApplyColors 口径：只写标题色、不碰背景）
 // 数据口：数据栏按钮的 normalTitleColor / highlightTitleColor（v0.1 已验证
-// 的访问器），以 idx 0 为准；其余按钮逐个用 isEqual: 核对（v1.1 只记
-// 日志，v1.2 静默，口径不变：一律以 idx 0 为准）。落点：新建
+// 的访问器），以 idx 0 为准；其余按钮逐个用 isEqual: 核对（v1.5 恢复
+// v1.1 的只记日志口径：一律以 idx 0 为准）。落点：新建
 // UITabBarAppearance，只给 stacked / inline / compactInline 三套布局
 // 外观写 normal/selected 标题文字色——绝不调任何 configure*Background；
 // standardAppearance 与 scrollEdgeAppearance 共用同一实例，另把系统栏
 // tintColor 设为 highlight 色。图标不设 iconColor（原图 AlwaysOriginal，
 // 颜色自带）。任一环缺失整段静默跳过，绝不猜色。
+
+static NSString *HSDColorDesc(UIColor *c) {
+    if (!c) return @"(nil)";
+    CGFloat r = 0, g = 0, b = 0, a = 0;
+    if ([c getRed:&r green:&g blue:&b alpha:&a]) {
+        return [NSString stringWithFormat:@"rgba(%.3f,%.3f,%.3f,%.3f)", r, g, b, a];
+    }
+    return [c description];
+}
 
 static BOOL HSDSetTitleColor(id stateAppearance, UIColor *color) {
     SEL s = NSSelectorFromString(@"setTitleTextAttributes:");
@@ -468,23 +632,37 @@ static BOOL HSDConfigLayoutAppearance(id layoutAppearance, UIColor *normalColor,
 
 // 从数据栏按钮读两色并刷到系统栏（stockBar 须是容器现任 tabBar，调用方已验）。
 static void HSDApplyColors(UITabBar *stockBar, NSArray *btns) {
-    if (!stockBar || btns.count == 0) return;
+    if (!stockBar || btns.count == 0) { HSDLog(@"COLORS skip: no buttons on data bar"); return; }
     UIColor *normalColor = (UIColor *)HPGetObj(btns[0], @"normalTitleColor");
     UIColor *selectedColor = (UIColor *)HPGetObj(btns[0], @"highlightTitleColor");
-    if (!normalColor || !selectedColor) return;
+    if (!normalColor || !selectedColor) {
+        HSDLog(@"COLORS skip: nil color normal=%d selected=%d (never guess)",
+               normalColor ? 1 : 0, selectedColor ? 1 : 0);
+        return;
+    }
+    for (NSUInteger i = 1; i < btns.count; i++) {
+        UIColor *n = (UIColor *)HPGetObj(btns[i], @"normalTitleColor");
+        UIColor *h = (UIColor *)HPGetObj(btns[i], @"highlightTitleColor");
+        if (![n isEqual:normalColor] || ![h isEqual:selectedColor]) {
+            HSDLog(@"COLORS buttons differ at idx=%lu normal=%@ selected=%@ (using idx 0)",
+                   (unsigned long)i, HSDColorDesc(n), HSDColorDesc(h));
+        }
+    }
     Class appCls = NSClassFromString(@"UITabBarAppearance");
-    if (!appCls) return;
+    if (!appCls) { HSDLog(@"COLORS skip: UITabBarAppearance class missing"); return; }
     id appearance = [[appCls alloc] init];
     BOOL ok = HSDConfigLayoutAppearance(HPGetObj(appearance, @"stackedLayoutAppearance"), normalColor, selectedColor)
            && HSDConfigLayoutAppearance(HPGetObj(appearance, @"inlineLayoutAppearance"), normalColor, selectedColor)
            && HSDConfigLayoutAppearance(HPGetObj(appearance, @"compactInlineLayoutAppearance"), normalColor, selectedColor);
     if (!ok) {
+        HSDLog(@"COLORS skip: layout appearance chain incomplete; nothing assigned");
         [appearance release];
         return;
     }
     stockBar.standardAppearance = appearance;
     stockBar.scrollEdgeAppearance = appearance;
     stockBar.tintColor = selectedColor;
+    HSDLog(@"COLORS normal=%@ selected=%@", HSDColorDesc(normalColor), HSDColorDesc(selectedColor));
     // 记下这次刷色的落点，供有界回读比对（见 HSDColorReadback）。
     [gAppliedAppearance release];
     gAppliedAppearance = [appearance retain];
@@ -508,9 +686,11 @@ static void HSDColorReadback(int gen, int retriesLeft) {
     if (!bar || !gAppliedAppearance || !gAppliedSelectedColor) return;
     BOOL tintMatch = [bar.tintColor isEqual:gAppliedSelectedColor];
     BOOL appMatch = (bar.standardAppearance == gAppliedAppearance);
+    HSDLog(@"COLORS readback tintMatch=%d appMatch=%d retriesLeft=%d", tintMatch ? 1 : 0, appMatch ? 1 : 0, retriesLeft);
     if (tintMatch && appMatch) return;
-    if (!gDataBar) return;
-    if (retriesLeft <= 0) return;
+    if (!gDataBar) { HSDLog(@"COLORS readback: stomped but no data bar to re-assert from"); return; }
+    if (retriesLeft <= 0) { HSDLog(@"COLORS readback: stomped, re-assert budget exhausted"); return; }
+    HSDLog(@"COLORS readback: appearance/tint stomped after apply; re-asserting");
     HSDApplyColors(bar, HSDSortedButtons(gDataBar));
     int newGen = gColorGen;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
@@ -542,31 +722,49 @@ static UIImage *HSDResize28(UIImage *src) {
 // 一次填充尝试（本体；异常包裹见下方 HSDAttemptFill）。顺序：
 // PATCH ABSENT 守卫 → 落定期推迟 → 数据就绪检查 → 签名幂等 →
 // 写 VC item → 标题色 → 排有界颜色回读。
-// 任何前置不过都静默返回，绝不半写。
+// 任何前置不过都记一行门结论返回，绝不半写（v1.5 诊断：逐门日志即
+// 本版存在的意义；判定与写入逻辑与 v1.4 逐字一致）。
 // 【v1.0 定案】本体绝不直写系统栏 items/selectedItem——控制器托管的
 // UITabBar 禁止外部改它的 items，v1.0 的 stockBar.items = … 抛
 // NSException「Directly modifying a tab bar managed by a tab bar
 // controller is not allowed.」（v1.0 真机日志逐 tick 实录），且该行在
 // HSDApplyColors 之前，异常一抛颜色永远到不了——蓝色即由此来。
 static void HSDAttemptFillBody(const char *via) {
-    (void)via; // v1.1 仅用于日志来源标记，v1.2 无日志，保留形参维持调用点不变
-    if (gPatchAbsent) return; // 锁存：补丁不在，永不写
-    if (!HSDEnsureContainer() || !gDataBar) return;
+    HSDLog(@"FILL via=%s begin container=%p dataBar=%p patchAbsent=%d settle=%d filled=%d",
+           via, (void *)gContainer, (void *)gDataBar, gPatchAbsent ? 1 : 0,
+           gSettleMode ? 1 : 0, gLastFillSig ? 1 : 0);
+    if (gPatchAbsent) { HSDLog(@"FILL via=%s gate=patchAbsent LATCHED -> skip (feed permanently disabled)", via); return; } // 锁存：补丁不在，永不写
+    BOOL hasContainer = HSDEnsureContainer();
+    if (!hasContainer) { HSDLog(@"FILL via=%s gate=container MISSING -> skip", via); return; }
+    if (!gDataBar) { HSDLog(@"FILL via=%s gate=dataBar MISSING (no capture yet) -> skip", via); return; }
     UITabBar *stockBar = gContainer.tabBar;
-    if (!stockBar) return;
+    if (!stockBar) { HSDLog(@"FILL via=%s gate=stockBar NIL -> skip", via); return; }
     // PATCH ABSENT 守卫：现任 tabBar 若仍是自建栏，说明装配没被掐断、
-    // 底层补丁不在这个包里——置位锁存并永久停喂。
+    // 底层补丁不在这个包里——记一笔、置位锁存并永久停喂。
     if (gSwiftBarCls && [stockBar isKindOfClass:gSwiftBarCls]) {
         gPatchAbsent = YES;
+        HSDLog(@"PATCH ABSENT: container.tabBar is %@ (custom bar installed) -- binary patch not in effect; feed disabled, nothing will be written", NSStringFromClass([stockBar class]));
         return;
+    }
+    if (!gStockClassNoted && [stockBar class] != [UITabBar class]) {
+        gStockClassNoted = YES;
+        HSDLog(@"STOCK class=%@ (UITabBar subclass, not Hupu's custom bar) -- feeding as the stock bar", NSStringFromClass([stockBar class]));
     }
     // 落定期推迟：重建事务未落定前不写（钩子路径的调度本身已按落定
     // 延迟，这里是双保险；启动序列在窗口内会再试）。
-    if (gSettleMode && HSDElapsed() < gSettleDeadline) return;
+    if (gSettleMode && HSDElapsed() < gSettleDeadline) {
+        HSDLog(@"FILL DEFER via=%s: rebuild settling (%.2fs left)", via, gSettleDeadline - HSDElapsed());
+        return;
+    }
     NSArray *vcs = gContainer.viewControllers;
     NSArray *btns = HSDSortedButtons(gDataBar);
     NSUInteger n = vcs.count;
-    if (n == 0 || btns.count < n) return;
+    HSDLog(@"FILL via=%s gate=counts vcs=%lu btns=%lu stockItems=%lu", via,
+           (unsigned long)n, (unsigned long)btns.count, (unsigned long)stockBar.items.count);
+    if (n == 0 || btns.count < n) {
+        HSDLog(@"FILL SKIP via=%s: vcs=%lu btns=%lu (data source incomplete)", via, (unsigned long)n, (unsigned long)btns.count);
+        return;
+    }
     // 数据就绪 + 签名（栏指针 + 每按钮标题/两态图指针/两态色指针）。
     NSMutableString *sig = [NSMutableString stringWithFormat:@"%p", (void *)gDataBar];
     NSMutableString *mask = [NSMutableString string];
@@ -582,10 +780,20 @@ static void HSDAttemptFillBody(const char *via) {
         if (!ready) allReady = NO;
         [mask appendFormat:@"%d", ready];
         [sig appendFormat:@"|%@|%p|%p|%p|%p", title ? title : @"", (void *)imgN, (void *)imgH, (void *)colN, (void *)colH];
+        HSDLog(@"FILL via=%s btn[%lu] title='%@' imgN=%p imgH=%p colN=%p colH=%p ready=%d",
+               via, (unsigned long)i, title ? title : @"(nil)", (void *)imgN, (void *)imgH,
+               (void *)colN, (void *)colH, ready);
     }
-    if (!allReady) return;
-    if (gLastFillSig && [sig isEqualToString:gLastFillSig]) return; // 幂等：数据未变，不重复写
-    // 写各子 VC 的 tabBarItem——v1.1 唯一的 item 写入面（沿 v0.6–v0.9
+    if (!allReady) {
+        HSDLog(@"FILL SKIP via=%s: button data not ready readyMask=%@ allReady=0", via, mask);
+        return;
+    }
+    HSDLog(@"FILL via=%s gate=allReady PASS readyMask=%@", via, mask);
+    if (gLastFillSig && [sig isEqualToString:gLastFillSig]) {
+        HSDLog(@"FILL SKIP via=%s: signature unchanged (idempotent) sig=%@", via, sig);
+        return; // 幂等：数据未变，不重复写
+    }
+    // 写各子 VC 的 tabBarItem——唯一的 item 写入面（沿 v0.6–v0.9
     // 已验证口径）。系统栏 items/selectedItem 绝不直设（见函数头定案）。
     NSUInteger written = 0;
     for (NSUInteger i = 0; i < n; i++) {
@@ -602,13 +810,23 @@ static void HSDAttemptFillBody(const char *via) {
             written++;
         }
     }
-    if (written != n) return;
+    if (written != n) {
+        HSDLog(@"FILL SKIP via=%s: only %lu of %lu VC items available", via, (unsigned long)written, (unsigned long)n);
+        return;
+    }
+    HSDLog(@"FILL items=%lu src=%p via=%s sig=%@", (unsigned long)n, (void *)gDataBar, via, sig);
     HSDApplyColors(stockBar, btns);
     [gLastFillSig release];
     gLastFillSig = [sig copy];
     gSettleMode = NO; // 本次填充即落定后的重填（或普通填充），落定模式服务完毕
-    // （v1.1 的 SYNC 回读是纯遥测——只读 items 数记日志、无任何功能分支
-    // 依赖它——随日志设施一并删除。）
+    // SYNC 回读（+0.4s，恢复 v1.1 纯遥测）：读系统栏现任 items 数，证明
+    // 控制器已把 VC item 同步进栏。若同步未发生，这行就是 SYNC
+    // stockItems=0，日志可判。
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        UITabBar *b = gContainer ? gContainer.tabBar : nil;
+        HSDLog(@"SYNC stockItems=%lu", (unsigned long)(b ? b.items.count : 0));
+    });
     // 标题色回读（有界版：首查 + 最多再 2 次，+0.6s/次）：见 HSDColorReadback。
     int gen = gColorGen;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
@@ -635,9 +853,15 @@ static void HSDMaybeHeal(void) {
     if (gLastFillSig) { gHealRetries = 0; return; } // 已有成功填充：自愈使命结束
     if (gPatchAbsent) return;                        // 守卫锁存：再试无意义
     if (!gDataBar) return;                           // 数据栏未捕获：靠事件钩子/启动链，不在此空转
-    if (gHealPending || gHealRetries >= 8) return;
+    if (gHealPending) return;
+    if (gHealRetries >= 8) {
+        static BOOL healExhaustNoted = NO; // v1.5 诊断：耗尽只记一次，免刷屏
+        if (!healExhaustNoted) { healExhaustNoted = YES; HSDLog(@"HEAL exhausted: 8 retries used, no successful fill yet"); }
+        return;
+    }
     gHealPending = YES;
     gHealRetries++;
+    HSDLog(@"HEAL schedule retry #%d (+0.5s)", gHealRetries);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         gHealPending = NO;
@@ -645,15 +869,15 @@ static void HSDMaybeHeal(void) {
     });
 }
 
-// 填充入口：全程 @try/@catch。喂数链里的任何 NSException 一律静默
-// 吞掉并降级为不填——绝不许把 App 带崩（v1.0 的钩子路径无包裹，异常
-// 直达未捕获即闪退）。注：EXC_BAD_ACCESS 类硬信号 catch 不住，那一类
-// 靠删除裸指针路径（v1.1 ②）本身解决。
+// 填充入口：全程 @try/@catch。喂数链里的任何 NSException 只记
+// FILL EXCEPTION 并降级为不填——绝不许把 App 带崩（v1.0 的钩子路径
+// 无包裹，异常直达未捕获即闪退）。注：EXC_BAD_ACCESS 类硬信号
+// catch 不住，那一类靠删除裸指针路径（v1.1 ②）本身解决。
 static void HSDAttemptFill(const char *via) {
     @try {
         HSDAttemptFillBody(via);
     } @catch (NSException *e) {
-        (void)e; // 静默降级（v1.2 无日志）
+        HSDLog(@"FILL EXCEPTION %@ %@ via=%s", e.name, e.reason, via);
     }
     HSDMaybeHeal(); // v1.4：未成功且数据栏已捕获时，排有界自愈再试
 }
@@ -681,8 +905,10 @@ static void HSDScheduleFill(void) {
 
 static IMP gOrigUpdateButton = NULL;
 static BOOL gUpdateHookInstalled = NO;
+static int gUpdateCalls = 0; // v1.5 诊断：updateButton 钩子总调用数（启动链快照读它判钩子是否真被打过）
 
 static void HSD_UpdateButton(id self, SEL _cmd, id btn, BOOL selected) {
+    gUpdateCalls++;
     if (gOrigUpdateButton) ((void (*)(id, SEL, id, BOOL))gOrigUpdateButton)(self, _cmd, btn, selected);
     HSDNoteDataBar(self, "update");
     HSDScheduleFill();
@@ -694,20 +920,29 @@ static void HSDInstallUpdateHook(void) {
     // v1.4 卫生：锁存 gUpdateHookInstalled 改到校验与换 IMP 全部成功
     // 之后才置位（v1.3 及以前在校验前先置位，早期瞬时失败会把钩子
     // 永久锁死、后续 HSDInstall 一律空转——EMPTYBAR-RECON Q1 指出）。
+    // v1.5 只恢复各失败/成功点的日志，锁存顺序不变。
     SEL sel = NSSelectorFromString(@"updateButtonWithButton:selected:");
     Class defCls = HSDFindDefiningClass(gSwiftBarCls, sel, [UITabBar class]);
-    if (!defCls) return;
+    if (!defCls) { HSDLog(@"UPDATE hook skipped: updateButtonWithButton:selected: not defined on HPUITabBar below UITabBar"); return; }
     Method m = class_getInstanceMethod(defCls, sel);
     unsigned argc = method_getNumberOfArguments(m);
+    const char *enc = method_getTypeEncoding(m);
     char *rt = method_copyReturnType(m);
     int a1 = -1, a2 = -1;
     if (argc >= 3) { char *t = method_copyArgumentType(m, 2); a1 = HSDClassifyType(t); free(t); }
     if (argc >= 4) { char *t = method_copyArgumentType(m, 3); a2 = HSDClassifyType(t); free(t); }
+    HSDLog(@"UPDATE method on %@ types=%s argc=%u ret=%s a1=%d a2=%d",
+           NSStringFromClass(defCls), enc ? enc : "?", argc, rt ? rt : "?", a1, a2);
     BOOL sigOK = (argc == 4 && a1 == 1 && a2 == 0 && rt && strcmp(rt, "v") == 0);
     if (rt) free(rt);
-    if (!sigOK) return;
+    if (!sigOK) { HSDLog(@"UPDATE hook skipped: signature mismatch (need v@:@B)"); return; }
     gOrigUpdateButton = HSDSwap(defCls, sel, (IMP)HSD_UpdateButton, 4, "update-button");
-    if (gOrigUpdateButton) gUpdateHookInstalled = YES;
+    if (gOrigUpdateButton) {
+        gUpdateHookInstalled = YES;
+        HSDLog(@"UPDATE hook ready on %@", NSStringFromClass(defCls));
+    } else {
+        HSDLog(@"UPDATE hook FAILED: swap returned nil orig");
+    }
 }
 
 #pragma mark - 有界启动序列（v1.2 替代 v1.1 的常驻轮询；v1.4 视界放宽）
@@ -733,10 +968,22 @@ static void HSDLaunchStep(void) {
         HSDInstall();
         HSDAttemptFill("launch");
     } @catch (NSException *e) {
-        (void)e; // 静默（v1.2 无日志）
+        HSDLog(@"LAUNCH EXCEPTION %@ %@", e.name, e.reason);
     }
-    if (gLastFillSig || HSDElapsed() >= 30.0 || ++gLaunchSteps > 120) {
+    HSDEnsureExportButton(); // v1.5 诊断：启动窗内顺带确保导出按钮在位（幂等）
+    // v1.5 诊断快照：每步记全部门状态——导出再晚，时间线也完整可读。
+    HSDLog(@"LAUNCH step=%d elapsed=%.2f container=%d dataBar=%p patchAbsent=%d settle=%d filled=%d healRetries=%d trioEntries=%d trioCalls=%d updateHook=%d updateCalls=%d",
+           gLaunchSteps, HSDElapsed(), gContainer ? 1 : 0, (void *)gDataBar,
+           gPatchAbsent ? 1 : 0, gSettleMode ? 1 : 0, gLastFillSig ? 1 : 0,
+           gHealRetries, gTrioCount, gTrioCalls, gUpdateHookInstalled ? 1 : 0, gUpdateCalls);
+    // 终止判定与 v1.4 同序短路（gLaunchSteps 的自增时点不变），只多记原因。
+    const char *reason = NULL;
+    if (gLastFillSig) reason = "fill-success";
+    else if (HSDElapsed() >= 30.0) reason = "elapsed>=30s";
+    else if (++gLaunchSteps > 120) reason = "steps>120";
+    if (reason) {
         gLaunchDone = YES; // 成功即停 / 到点自停：不再调度下一步
+        HSDLog(@"LAUNCH END reason=%s steps=%d elapsed=%.2f filled=%d", reason, gLaunchSteps, HSDElapsed(), gLastFillSig ? 1 : 0);
         return;
     }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)),
@@ -771,7 +1018,8 @@ static void HSDStartLaunchSequence(void) {
 //     天然幂等；上游将来把 gap 改到 ≥4 本钩子自动失效；gap ≤ 1 或 ≥ 4
 //     的异常帧（重用中途态）一律不碰。
 // layoutSubviews 是高频路径：全程 @try/@catch，异常只许静默返回，
-// 绝不让帧写一半。本节无日志、无定时器、无 UI 新增（沿 v1.2 纪律）。
+// 绝不让帧写一半。v1.5 诊断仅记安装结果与每类第一发调整（见
+// HSDInstallFeedGapForClass / HSDFeedGapAdjust），不逐帧记日志。
 
 #define HSD_FEEDGAP_TARGET 7.0
 #define HSD_FEEDGAP_MAXCLASSES 3
@@ -815,6 +1063,17 @@ static void HSDFeedGapAdjust(id self) {
         nf.size.width -= delta; // 右缘保持不变
         if (nf.size.width <= 0) return;
         nameInfo.frame = nf;
+        // v1.5 诊断：每类只记第一发实际调整（layoutSubviews 高频，常记必刷屏；
+        // 一发入账即证明本节在该类上真跑过且守卫放行）。
+        static Class sLoggedCls[HSD_FEEDGAP_MAXCLASSES];
+        static int sLoggedCount = 0;
+        Class sc = object_getClass(self);
+        BOOL seen = NO;
+        for (int i = 0; i < sLoggedCount; i++) if (sLoggedCls[i] == sc) { seen = YES; break; }
+        if (!seen && sLoggedCount < HSD_FEEDGAP_MAXCLASSES) {
+            sLoggedCls[sLoggedCount++] = sc;
+            HSDLog(@"FEEDGAP first adjust on %@ gap=%.2f delta=%.2f", NSStringFromClass(sc), gap, delta);
+        }
     } @catch (NSException *e) {
         (void)e; // 静默：帧未写或已整帧写完，不存在半写状态
     }
@@ -827,25 +1086,33 @@ static void HSD_FeedGap_LayoutSubviews(id self, SEL _cmd) {
 }
 
 static void HSDInstallFeedGapForClass(Class cls) {
-    if (!cls) return;
+    if (!cls) {
+        static int sNilLogs = 0; // HSDInstall 在启动窗内反复调用，查无此类的日志封顶 3 条防刷屏
+        if (sNilLogs < 3) { sNilLogs++; HSDLog(@"FEEDGAP install: class NOT FOUND (lookup returned nil)"); }
+        return;
+    }
     for (int i = 0; i < gFeedGapCount; i++) if (gFeedGapCls[i] == cls) return; // 幂等：已装
-    if (gFeedGapCount >= HSD_FEEDGAP_MAXCLASSES) return;
+    if (gFeedGapCount >= HSD_FEEDGAP_MAXCLASSES) { HSDLog(@"FEEDGAP install: table full, %@ skipped", NSStringFromClass(cls)); return; }
     SEL sel = @selector(layoutSubviews);
     IMP orig = NULL;
+    const char *how = NULL;
     if (HSDDirectMethod(cls, sel)) {
         // 类自有 layoutSubviews（如 Thread）：换 IMP，orig 即其原实现。
         orig = HSDSwap(cls, sel, (IMP)HSD_FeedGap_LayoutSubviews, 2, "feedgap");
-        if (!orig) return;
+        if (!orig) { HSDLog(@"FEEDGAP install FAILED (swap) on %@", NSStringFromClass(cls)); return; }
+        how = "swap";
     } else {
         // 类未覆写（如 Game/Live）：先取继承来的实现，再给类自身加一层
         // 覆写（IMP 内转调该实现，等价 super）。父类方法表不动。
         orig = class_getMethodImplementation(cls, sel);
-        if (!orig) return;
-        if (!class_addMethod(cls, sel, (IMP)HSD_FeedGap_LayoutSubviews, "v@:")) return;
+        if (!orig) { HSDLog(@"FEEDGAP install FAILED (no inherited impl) on %@", NSStringFromClass(cls)); return; }
+        if (!class_addMethod(cls, sel, (IMP)HSD_FeedGap_LayoutSubviews, "v@:")) { HSDLog(@"FEEDGAP install FAILED (addMethod) on %@", NSStringFromClass(cls)); return; }
+        how = "addMethod";
     }
     gFeedGapCls[gFeedGapCount] = cls;
     gFeedGapOrig[gFeedGapCount] = orig;
     gFeedGapCount++;
+    HSDLog(@"FEEDGAP installed on %@ via %s (orig=%p)", NSStringFromClass(cls), how, (void *)orig);
 }
 
 static void HSDInstallFeedGap(void) {
@@ -860,13 +1127,38 @@ static BOOL gInstalled = NO;
 
 static void HSDInstall(void) {
     HSDEnsureStart();
+    // v1.5 诊断：类解析只在指针变化时记一行（HSDInstall 被启动链反复
+    // 调用，逐次全记必刷屏；变化沿即全部信息）。
+    static Class sPrevBar = nil, sPrevBtn = nil, sPrevCont = nil;
     if (!gSwiftBarCls) gSwiftBarCls = HPFindClass(@"_TtC4HPUI10HPUITabBar", @"HPUITabBar", @[@"Button", @"Config"]);
     if (!gSwiftBtnCls) gSwiftBtnCls = HPFindClass(@"_TtC4HPUI16HPUITabBarButton", @"HPUITabBarButton", @[]);
     if (!gContainerCls) gContainerCls = HPFindClass(@"HPContainerTabBarViewController", @"HPContainerTabBarViewController", @[]);
+    if (gSwiftBarCls != sPrevBar || gSwiftBtnCls != sPrevBtn || gContainerCls != sPrevCont) {
+        HSDLog(@"CLASSES barCls=%@ btnCls=%@ containerCls=%@",
+               gSwiftBarCls ? NSStringFromClass(gSwiftBarCls) : @"(nil)",
+               gSwiftBtnCls ? NSStringFromClass(gSwiftBtnCls) : @"(nil)",
+               gContainerCls ? NSStringFromClass(gContainerCls) : @"(nil)");
+        sPrevBar = gSwiftBarCls; sPrevBtn = gSwiftBtnCls; sPrevCont = gContainerCls;
+    }
     if (gContainerCls) HSDInstallTrio();
     if (gSwiftBarCls) HSDInstallUpdateHook();
     HSDInstallFeedGap(); // v1.3：信息流头像间距修正（独立一节，幂等）
-    if (!gInstalled && gSwiftBarCls && gContainerCls) gInstalled = YES;
+
+    // v1.5 诊断：回前台时重挂导出按钮（key window 可能已换），沿 v1.1。
+    static BOOL obsAdded = NO;
+    if (!obsAdded) {
+        obsAdded = YES;
+        [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification
+            object:nil queue:[NSOperationQueue mainQueue]
+            usingBlock:^(NSNotification *note) { (void)note; HSDEnsureExportButton(); }];
+    }
+
+    if (!gInstalled && gSwiftBarCls && gContainerCls) {
+        gInstalled = YES;
+        HSDLog(@"install done: barCls=%@ containerCls=%@ trioEntries=%d updateOrig=%p",
+               NSStringFromClass(gSwiftBarCls), NSStringFromClass(gContainerCls),
+               gTrioCount, (void *)gOrigUpdateButton);
+    }
 }
 
 @interface HPSDLoader : NSObject
@@ -874,6 +1166,7 @@ static void HSDInstall(void) {
 @implementation HPSDLoader
 + (void)load {
     HSDEnsureStart();
+    HSDLog(@"HPSelfDraw-v1.5 DIAGNOSTIC +load (v1.4 logic + v1.1 diagnostics restored; evidence build, not a fix)");
     HSDInstall();
     // 主队列起来后走有界启动序列（约 30 秒自停、首填成功即停，见 HSDLaunchStep）；
     // +1.5s / +3.5s 两次单发补装钩与 v1.1 同（均为单发、非周期调度）。
@@ -881,6 +1174,6 @@ static void HSDInstall(void) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ HSDInstall(); });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.5 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{ HSDInstall(); });
+                   dispatch_get_main_queue(), ^{ HSDInstall(); HSDEnsureExportButton(); });
 }
 @end
