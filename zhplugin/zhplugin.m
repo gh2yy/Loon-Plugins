@@ -601,6 +601,35 @@
 //         条），诊断导出时整表附在换装段之后。除日志与版本
 //         标识外与 v4.7 逐字一致，不修任何行为；定因后另出
 //         修复版。回滚 = v4.7（或 v4.4）。
+//   v4.9（2026-12-25，修复版：原生栏上抬 + 切页后对账）：v4.7/
+//     v4.8 真机两报——①原生栏离底过低、标签被切（用户「这个
+//     tab离底部过低了，都看不到了」）；②点任何 tab 切页后栏
+//     消失。v4.8 日志先定案的侧边栏 hide（ZHAppModuleAPI 门
+//     面直调、知乎自家行为）不在本版范围、不许拦。本版两处
+//     修复，定因与口径详 PATCH_NOTES v4.9 条：
+//       A 位置：原生栏纵向不再照抄原栏冻结帧（摘除时冻结的
+//         是布局未定型帧 {{0,906},{440,84}}，父高定型 956 后
+//         整栏下沉 34pt、胶囊屏外 13pt；v4.6 探针跟随在树活
+//         栏时实测胶囊底边距 21pt 为认可形态）——同步回路每
+//         轮改 y = 父高 − 栏高，x/宽/高照旧，胶囊底边距回
+//         21pt。红点锚定读实帧/nb.frame 自动跟随，保险丝与
+//         hidden 镜像不引用 frame 数值、无连带改动。
+//       B 切页后对账：定因（已验证）——Explore 的
+//         baseShowTabBar: 有 isTabBarShown 账本去重（账本等
+//         于目标即整段跳过），而 hide 的 setHidden:YES 推迟
+//         到动画 completion 才落地且不复查账本；「藏动画未
+//         完、显已处理」时 completion 把栏再写藏、账本停在
+//         YES，此后正规 show 全被去重吞掉（脱钩态）。修法
+//         只在我方路由切页后 +0.45s 复查一次：换装当班、原
+//         栏仍藏、切页后无门面（ZHAppModuleAPI）藏调用、无
+//         切页后显写入、控制器自家 needHideTabBar: 对当前
+//         顶层 VC 为 NO——全满足才动手，且只走控制器自家
+//         漏斗（账本脱钩先 setIsTabBarShown:NO 修账本、再
+//         showTabBar:YES）；任一不满足跳过并记日志。新增
+//         ZHAppModuleAPI 门面观察钩（纯透传、记最近藏时
+//         刻）作判据；原栏 setHidden: 影子新增最近藏/显写
+//         入时刻记录。v4.8 信号链日志全保留；除 A/B 外行
+//         为与 v4.8 一致。回滚 = v4.8（或 v4.4）。
 //
 //// 纯黑背景口径（本轮静态定案，详见 PATCH_NOTES v3 段）：
 //   知乎颜色总发色点是 ZHThemeManage（ZHCoreTheme）：
@@ -686,6 +715,14 @@ static char kNavSwapDotWantKey;// 单只红点的应显标记（NSNumber，挂�
 static char kNavSwapDidSelKey; // 原生栏 didSelectItem 回调计数（NSNumber，v4.7，诊断用）
 static char kNavSwapRouteKey;  // 漏斗直调计数（NSNumber，v4.7，诊断用）
 static char kNavSwapDotModeKey;// 红点锚定模式（NSString：实帧/分数回落，RETAIN，v4.7，诊断用）
+static char kNavHideAtKey;     // 原栏最近一次 setHidden:YES 写入时刻（NSNumber/NSDate 参考时刻，v4.9 对账判据）
+static char kNavShowAtKey;     // 原栏最近一次 setHidden:NO 写入时刻（NSNumber/NSDate 参考时刻，v4.9 对账判据）
+static char kNavReconSchedKey; // 对账排队计数（NSNumber，v4.9，诊断用）
+static char kNavReconActKey;   // 对账执行计数（NSNumber，v4.9，诊断用）
+static char kNavReconSkipKey;  // 对账跳过计数（NSNumber，v4.9，诊断用）
+static char kNavReconLastKey;  // 最近一次对账决定（NSString，RETAIN，v4.9，诊断用）
+static NSTimeInterval gZP49FacadeHideAt = 0; // ZHAppModuleAPI 门面最近一次藏调用时刻（NSDate 参考时刻口径，v4.9 门面观察钩写、对账读）
+static NSInteger gZP49FacadeHideCnt = 0;     // ZHAppModuleAPI 门面藏调用总计数（v4.9，诊断用）
 static char kSchedKey;     // 已排队布局标记
 static char kLayoutLockKey; // layoutSubviews 重入锁（per-instance）
 static char kGestureKey;   // 长按兜底手势（RETAIN）
@@ -762,6 +799,8 @@ static void ZPAppendSwapDiag(NSMutableString *s, UIView *bar); // 前置声明�
 static void ZPAppendSignalDiag(NSMutableString *s); // 前置声明，定义在跟随节（v4.8：信号链日志导出）
 static void ZPSwapRemoveDots(UIView *bar); // 前置声明，定义在换装节（v4.7：红点浮层撤除，摘除节换保留时先用）
 static void ZPSwapApplyDotVisibility(UIView *bar); // 前置声明，定义在换装节（v4.7：setHidden: 钩子同轮重算红点显隐）
+static void ZPSwapScheduleReconcile(UIView *bar); // 前置声明，定义在换装节（v4.9：切页后对账排队，路由点先用）
+static void ZPSignalLog(NSString *line); // 前置声明，定义在跟随节（v4.8 基础设施，v4.9 对账先用）
 static UIWindow *ZPKeyWindow(void); // 前置声明，定义在布局节（导航落位用）
 static NSString *ZPBuildDiagnostics(void); // 前置声明，定义在设置页节（诊断行）
 static void ZPAppendBannerDiag(NSMutableString *s); // 前置声明，定义在横幅拦截节（v3.10）
@@ -1463,6 +1502,7 @@ static NSTimeInterval gNavLastRouteAt = 0;
     if ([bar respondsToSelector:@selector(didClickTabBarItem:)])
         ((void (*)(id, SEL, id))objc_msgSend)(bar, @selector(didClickTabBarItem:), model);
     ZHRequestApply(bar); // 路由后排一轮维护，选中态/角标即时跟上
+    ZPSwapScheduleReconcile(bar); // v4.9：切页后对账排队（+0.45s 复查，条件全满足才走控制器自家漏斗补显）
 }
 
 // 自建导航按钮点击：回原栏真实点选链 [bar didClickTabBarItem:model]
@@ -2340,16 +2380,29 @@ static NSInteger ZPSwapSyncInner(UIView *bar, NSArray *models) {
         return ZPResHardFail;
     }
 
-    // 每轮同步（便宜、幂等）：frame（原栏摘除后 frame 冻结在
-    // 摘除时实值；异常空值按父视图底边全宽 84 推导）/ hidden
-    // （原栏实值 = 知乎显隐意图）/ 深浅钉住 / selectedItem
-    // （程序化切页经原栏 select/unselect 钩子触发本轮至此；
-    // 编程式赋值不回 delegate、无回环）。
+    // 每轮同步（便宜、幂等）：frame（x/宽/高照原栏；纵向
+    // v4.9 改按父视图底边推导，见下）/ hidden（原栏实值 =
+    // 知乎显隐意图）/ 深浅钉住 / selectedItem（程序化切页经
+    // 原栏 select/unselect 钩子触发本轮至此；编程式赋值不回
+    // delegate、无回环）。
     CGRect bf = bar.frame;
     if (CGRectIsEmpty(bf) || bf.size.width < 50) {
         CGSize ps = parent.bounds.size;
         bf = CGRectMake(0, ps.height - 84, ps.width, 84);
     }
+    // v4.9 位置修正：纵向不再照抄 bf.origin.y。原栏摘除瞬间
+    // 冻结的出生帧是布局未定型时的值（实测 {{0,906},{440,
+    // 84}}——父视图高 990 时代的底边），父视图定型后高 956，
+    // 照抄即整栏下沉 34pt：胶囊（栏内 {{21,1},{398,62}}、
+    // 底内边距 21）底边落到 969pt、屏外 13pt、标签下沿被切
+    // （v4.7 首页截图实测：栏顶阴影带 906pt、标签切在字形
+    // 中段；对照 v4.6 探针跟随在树原栏定型帧 {{0,872},
+    // {440,84}} 时胶囊底边距实测 21pt、标签完整，为用户认
+    // 可形态）。改法：底边恒贴父视图底边——y = 父高 − 栏
+    // 高；父高每轮现读，定型后自动归位（906→872），红点实
+    // 帧锚定/分数回落都读 nb 实帧、自动跟随，无别处引用旧 y。
+    CGFloat parentH = parent.bounds.size.height;
+    if (parentH > bf.size.height + 10) bf.origin.y = parentH - bf.size.height;
     if (!CGRectEqualToRect(nb.frame, bf)) nb.frame = bf;
     if (nb.hidden != bar.hidden) nb.hidden = bar.hidden;
     UIUserInterfaceStyle wantStyle = dark ? UIUserInterfaceStyleDark
@@ -2471,6 +2524,102 @@ static void ZPSwapDumpItemViews(UIView *v, NSMutableString *out, int depth) {
     for (UIView *s in v.subviews) ZPSwapDumpItemViews(s, out, depth + 1);
 }
 
+// ---------- v4.9 切页后对账 ----------
+// 定因（静态已验证，详 PATCH_NOTES v4.9 条）：Explore 的
+// baseShowTabBar: 有 isTabBarShown 账本去重（账本已等于目
+// 标值即整段跳过、连 setHidden: 都不写）；hide 的
+// setHidden:YES 推迟到动画 completion 落地、落地时只看
+// block 自带 isShow 与 isFinished、不复查账本。于是「藏动
+// 画未完、显已处理」的时序下 completion 会把栏再写藏、账
+// 本停在 YES——此后每次正规 show 都被去重吞掉，栏一直藏
+// 到下一个完整藏/显周期（v4.7 实测：切一次后各 tab 全无
+// 栏）。对账只在我方路由的 didSelectItem 发出切页后 +0.45s
+// 做一次性复查，触发/不触发条件逐条见 PATCH_NOTES：全满
+// 足才动手，且只走控制器自家漏斗（账本脱钩先修账本再
+// show）；任一不满足只记日志、绝不插手。原生栏的显隐由
+// 现行 setHidden: 影子镜像在 show 落地同轮跟随，本节不直
+// 写原生栏。
+static void ZPSwapReconRecord(UIView *bar, NSString *decision, BOOL acted) {
+    char *key = acted ? &kNavReconActKey : &kNavReconSkipKey;
+    NSNumber *c = objc_getAssociatedObject(bar, key);
+    objc_setAssociatedObject(bar, key, @((c ? c.unsignedLongValue : 0) + 1),
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(bar, &kNavReconLastKey, decision,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    ZPSignalLog([NSString stringWithFormat:@"对账 %@: %@",
+                    acted ? @"执行" : @"跳过", decision]);
+}
+
+static void ZPSwapReconcileCheck(UIView *bar, NSTimeInterval routeAt) {
+    NSString *skip = nil;
+    id ctl = nil, top = nil;
+    if (!ZHGlassEnabled() || ZPSwapState(bar) != ZPSwapLive)
+        skip = @"换装未当班";
+    UITabBar *nb = (UITabBar *)objc_getAssociatedObject(bar, &kNavProbeKey);
+    if (!skip && (!nb || !nb.superview)) skip = @"原生栏不在位";
+    if (!skip && !bar.hidden) skip = @"原栏已显（知乎已处理）";
+    if (!skip && gZP49FacadeHideAt > routeAt)
+        skip = @"切页后有模块门面藏调用（侧边栏等模块级藏栏，不动）";
+    if (!skip) {
+        NSNumber *showAt = objc_getAssociatedObject(bar, &kNavShowAtKey);
+        if (showAt && showAt.doubleValue > routeAt)
+            skip = @"切页后已有显写入（知乎已处理）";
+    }
+    if (!skip) {
+        ctl = ZHGetObj(bar, @"delegate");
+        if (!ctl || ![ctl respondsToSelector:@selector(needHideTabBar:)] ||
+            ![ctl respondsToSelector:@selector(showTabBar:animated:)] ||
+            ![ctl respondsToSelector:@selector(isTabBarShown)])
+            skip = @"控制器/漏斗取不到";
+    }
+    if (!skip) {
+        id tab = ZHGetObj(ctl, @"currentTab");
+        id nav = tab ? ZHGetObj(tab, @"navigationController") : nil;
+        if ([nav isKindOfClass:[UINavigationController class]])
+            top = [(UINavigationController *)nav topViewController];
+        if (!top && tab) top = ZHGetObj(tab, @"viewController");
+        if (!top) skip = @"当前顶层 VC 取不到";
+    }
+    BOOL needHide = NO;
+    if (!skip) {
+        // 类型编码按二进制核：needHideTabBar: B24@0:8@16
+        needHide = ((BOOL (*)(id, SEL, id))objc_msgSend)(ctl,
+                        @selector(needHideTabBar:), top);
+        if (needHide) skip = @"needHide=YES（知乎口径应藏）";
+    }
+    if (skip) { ZPSwapReconRecord(bar, skip, NO); return; }
+    // 类型编码按二进制核：isTabBarShown B16@0:8、
+    // setIsTabBarShown: v20@0:8B16、showTabBar:animated:
+    // v24@0:8B16B20。账本已是 YES 而栏实藏 = 脱钩态：直接
+    // show 会被账本去重当场吞掉，必须先修账本再走漏斗。
+    BOOL ledger = ((BOOL (*)(id, SEL))objc_msgSend)(ctl,
+                        @selector(isTabBarShown));
+    if (ledger && [ctl respondsToSelector:@selector(setIsTabBarShown:)])
+        ((void (*)(id, SEL, BOOL))objc_msgSend)(ctl,
+            @selector(setIsTabBarShown:), NO);
+    ((void (*)(id, SEL, BOOL, BOOL))objc_msgSend)(ctl,
+        @selector(showTabBar:animated:), YES, YES);
+    ZPSwapReconRecord(bar, [NSString stringWithFormat:
+        @"showTabBar:YES（账本脱钩=%d 顶层=%@）", (int)ledger,
+        NSStringFromClass(object_getClass(top))], YES);
+}
+
+static void ZPSwapScheduleReconcile(UIView *bar) {
+    if (!bar || !ZHGlassEnabled()) return;
+    if (ZPSwapState(bar) != ZPSwapLive) return;
+    NSNumber *c = objc_getAssociatedObject(bar, &kNavReconSchedKey);
+    objc_setAssociatedObject(bar, &kNavReconSchedKey,
+                             @((c ? c.unsignedLongValue : 0) + 1),
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSTimeInterval routeAt = [[NSDate date] timeIntervalSinceReferenceDate];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                       (int64_t)(0.45 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        @try { ZPSwapReconcileCheck(bar, routeAt); }
+        @catch (__unused NSException *e) {}
+    });
+}
+
 static void ZPAppendSwapDiag(NSMutableString *s, UIView *bar) {
     [s appendString:@"换装原生栏（v4.7 第1期·独立 UITabBar 正式换装）:\n"];
     NSInteger st = ZPSwapState(bar);
@@ -2489,6 +2638,20 @@ static void ZPAppendSwapDiag(NSMutableString *s, UIView *bar) {
          (int)nb.hidden, nb.userInteractionEnabled ? @"YES" : @"NO",
          nb.delegate ? @"已设" : @"未设",
          ZPSwapOwnerClassName(bar)];
+    if (nb.superview) {
+        // v4.9 位置判读：胶囊在栏内 {{21,1},{398,62}}（v4.7
+        // 诊断实测几何）→ 胶囊底边 = 栏顶（窗口坐标）+ 63，
+        // 底边距 = 窗高 − 该值，目标 ≈21pt。
+        CGRect winF = [nb convertRect:nb.bounds toView:nil];
+        NSString *capMargin = @"-";
+        if (nb.window)
+            capMargin = [NSString stringWithFormat:@"%.0fpt",
+                nb.window.bounds.size.height - (winF.origin.y + 63)];
+        [s appendFormat:@"  位置（v4.9） 父视图bounds=%@ 原生栏窗口frame=%@ 胶囊估算底边距=%@ 原栏frame=%@\n",
+             NSStringFromCGRect(nb.superview.bounds),
+             NSStringFromCGRect(winF), capMargin,
+             NSStringFromCGRect(bar.frame)];
+    }
     BOOL hasPlatter = NO, hasLens = NO;
     ZPSwapScanLens(nb, &hasPlatter, &hasLens, 0);
     [s appendFormat:@"  透镜合成 _UITabBarItemPlatterView=%@ _UILiquidLensView=%@\n",
@@ -2502,6 +2665,15 @@ static void ZPAppendSwapDiag(NSMutableString *s, UIView *bar) {
     [s appendFormat:@"  路由 didSelectItem回调=%lu 漏斗直调=%lu\n",
          dc ? (unsigned long)dc.unsignedLongValue : 0UL,
          rc ? (unsigned long)rc.unsignedLongValue : 0UL];
+    NSNumber *rs = objc_getAssociatedObject(bar, &kNavReconSchedKey);
+    NSNumber *ra = objc_getAssociatedObject(bar, &kNavReconActKey);
+    NSNumber *rk = objc_getAssociatedObject(bar, &kNavReconSkipKey);
+    NSString *rl = objc_getAssociatedObject(bar, &kNavReconLastKey);
+    [s appendFormat:@"  对账（v4.9） 排队=%lu 执行=%lu 跳过=%lu 最近决定=%@ 门面藏调用=%ld\n",
+         rs ? (unsigned long)rs.unsignedLongValue : 0UL,
+         ra ? (unsigned long)ra.unsignedLongValue : 0UL,
+         rk ? (unsigned long)rk.unsignedLongValue : 0UL,
+         rl ?: @"-", (long)gZP49FacadeHideCnt];
     NSString *dotMode = objc_getAssociatedObject(bar, &kNavSwapDotModeKey);
     NSArray *dots = objc_getAssociatedObject(bar, &kNavSwapDotsKey);
     NSInteger wantN = 0, visN = 0;
@@ -3166,6 +3338,11 @@ static void ZH_Bar_setHidden(UIView *self, SEL _cmd, BOOL hidden) {
         ((void (*)(struct objc_super *, SEL, BOOL))objc_msgSendSuper)(&sup, _cmd, hidden);
     }
     ZHNavNoteFollow(self, hidden, @"setHidden:");
+    // v4.9：记最近一次藏/显写入时刻（NSDate 参考时刻口
+    // 径），切页后对账的时间判据；只记时刻、不改任何值。
+    objc_setAssociatedObject(self, hidden ? &kNavHideAtKey : &kNavShowAtKey,
+                             @([[NSDate date] timeIntervalSinceReferenceDate]),
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (ZHGlassEnabled()) {
         UIView *host = objc_getAssociatedObject(self, &kNavHostKey);
         if (host && host.hidden != hidden) host.hidden = hidden; // 同轮对齐，不等下一拍
@@ -3259,11 +3436,34 @@ static BOOL ZH_Init_needHide(id self, SEL _cmd, id vc) {
         ZPSignalSym(caller)]);
     return r;
 }
+// ── v4.9 模块门面观察钩（纯透传 + 记录）──────────────────
+// ZHAppModuleAPI 的 showTabBar:animated:（实例方法，IMP
+// 0x104c8d4b8，类型编码 v24@0:8B16B20，findsel 实证）：模
+// 块级藏/显都经此门面转发到当前 tab 容器（「我的」新版侧
+// 边栏 hide/restore 已定案走这里）。本钩只记最近一次藏调
+// 用的时刻与计数（切页后对账的判据③：切页后知乎自己又经
+// 门面藏了 = 模块级决定，不插手），原 IMP 直调、时序不变。
+static IMP gOrigFacadeShow = NULL;
+static void ZH_Facade_showTabBar(id self, SEL _cmd, BOOL show, BOOL animated) {
+    void *caller = __builtin_return_address(0);
+    if (!show) {
+        gZP49FacadeHideAt = [[NSDate date] timeIntervalSinceReferenceDate];
+        gZP49FacadeHideCnt++;
+    }
+    ZPSignalLog([NSString stringWithFormat:
+        @"门面 ZHAppModuleAPI showTabBar:%d animated:%d 调用方=%@",
+        (int)show, (int)animated, ZPSignalSym(caller)]);
+    if (gOrigFacadeShow)
+        ((void (*)(id, SEL, BOOL, BOOL))gOrigFacadeShow)(self, _cmd, show, animated);
+}
 static BOOL gSignalHooksInstalled = NO;
 static void ZPInstallSignalHooks(void) {
     if (gSignalHooksInstalled) return;
     Class expCls = NSClassFromString(@"ZHExploreATabBarController");
     Class iniCls = NSClassFromString(@"ZHInitialTabBarController");
+    Class facadeCls = NSClassFromString(@"ZHAppModuleAPI");
+    if (facadeCls)
+        gOrigFacadeShow = ZHSwap(facadeCls, @selector(showTabBar:animated:), (IMP)ZH_Facade_showTabBar);
     if (expCls) {
         gOrigExpShow = ZHSwap(expCls, @selector(showTabBar:animated:), (IMP)ZH_Exp_showTabBar);
         gOrigExpShowMode = ZHSwap(expCls, @selector(showTabBar:animated:mode:), (IMP)ZH_Exp_showTabBarMode);
@@ -3276,9 +3476,9 @@ static void ZPInstallSignalHooks(void) {
         gOrigInitNeedHide = ZHSwap(iniCls, @selector(needHideTabBar:), (IMP)ZH_Init_needHide);
     }
     gSignalHooksInstalled = (gOrigExpShow != NULL && gOrigExpBaseShow != NULL);
-    NSLog(@"[zhplugin] install segment signal(v4.8): expShow=%p expMode=%p expBase=%p expNeed=%p expGate=%p initShow=%p initNeed=%p installed=%d",
+    NSLog(@"[zhplugin] install segment signal(v4.8): expShow=%p expMode=%p expBase=%p expNeed=%p expGate=%p initShow=%p initNeed=%p facade=%p installed=%d",
           gOrigExpShow, gOrigExpShowMode, gOrigExpBaseShow, gOrigExpNeedHide, gOrigExpGate,
-          gOrigInitShow, gOrigInitNeedHide, gSignalHooksInstalled);
+          gOrigInitShow, gOrigInitNeedHide, gOrigFacadeShow, gSignalHooksInstalled);
 }
 
 #pragma mark - Hook（设置页）
