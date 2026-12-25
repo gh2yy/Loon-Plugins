@@ -337,6 +337,69 @@
 //     return 本身保持不动）。其余功能（玻璃/纯黑/设置/二级页
 //     跟随/v3.10–3.12 拦截）逐字不动。
 //
+//   v4.4（2026-12-25，回答页右下角搜索胶囊浮窗拦截）：用户
+//     2026-12-25 08:38 截图、08:39 亲口确认——问题/回答页右下
+//     角、底部工具栏上方压着正文一条从右缘伸出的白色圆角胶
+//     囊（放大镜图标 + 文字「同事1个月请三次丧假」= 当前问题
+//     标题截断）。静态侦察定案（详见 PATCH_NOTES v4.4 段）：
+//     真身 = ShortContainerFeature 的浮动搜索词胶囊——
+//     Swift 类 SCFFloatingSearchWordView（展示，源码路径
+//     Pods/ShortContainerFeature/ShortContainerFeature/
+//     FloatingSearchWord/SCFFloatingSearchWordView.swift）+
+//     SCFFloatingSearchWordController（调度，同目录）。视图本
+//     体逐项对上截图：iconImageView 用 zhicon_icon_24_search
+//     （放大镜）、titleLabel 系统字 14 号截断单行、白底、
+//     layer.cornerRadius=15 配高 30 成整胶囊、maskedCorners
+//     只圆左上/左下（贴右缘）、带阴影、初始 hidden。数据来源
+//     不是单独接口：页面内容数据的 serverAttachedInfo 里的
+//     SearchQueryAttachedInfo（JSON 键 search_query）→
+//     MixUnifySearchQueryModel.items: [MixUnifyQueryItemModel]
+//     （displayQuery=胶囊文字 / realQuery=实际搜索词 /
+//     linkUrl / attachedInfo）；截图文字即该问题标题的
+//     displayQuery。展示链：宿主（回答页
+//     SCFPicTextListViewController 家）懒持 controller 并在内
+//     容加载后排 FloatingSearchWordPostLoad 任务；controller
+//     初始被 isSuppressedUntilRenderCompleted 压住，宿主调它
+//     唯一 ObjC 方法 -notifyContentRenderCompleted（自有实现
+//     0x1034b4334，静态已核）解压后走统一状态应用函数
+//     （0x1034b36e8）展示分支：取首个合法 item → floatingView
+//     若不在 hostView 上先 addSubview → 配置标题/ZA → 按
+//     hostView bounds 计算 frame（高 30、右缘齐平、底边距
+//     30+约15.7，即工具栏上方）→ setHidden:NO → 0.3s 动画
+//     transform 滑入 → ZA 曝光打点。点击 handleTap 走
+//     routeToSearchPageWithQuery:(realQuery)。明确未动：胶囊
+//     上方那个圆形双下箭头钮是回答页原生「下一个回答」钮，
+//     不是本段目标、不碰。
+//     拦法（段4 内新增一小节、与 v3.10/3.11/3.12/v4.3 分开计
+//     数、与玻璃开关无关常开、随段4 在 +load 安装）：
+//       A 入口漏斗：ZHSwap SCFFloatingSearchWordController 的
+//         -notifyContentRenderCompleted 换计数空转（自有实现
+//         已核，类型 v16@0:8）——解压信号不来，controller 终生
+//         停在 suppressed 态，展示分支无从触发；该方法是这只
+//         controller 对外的唯一 ObjC 入口、其全部职责就是这
+//         条胶囊，空转不影响页面本体。
+//       B 展示漏斗（兜底，防宿主改走 Swift 内部路径直调展示
+//         分支）：定位 SCFFloatingSearchWordView 类——先
+//         NSClassFromString 候选名（ShortContainerFeature.
+//         SCFFloatingSearchWordView 及其 mangled 名
+//         _TtC21ShortContainerFeature25SCFFloatingSearchWordView，
+//         二进制内已核在位），落空则全类表一次性扫描
+//         NSStringFromClass 后缀 SCFFloatingSearchWordView 者
+//         （全二进制该后缀唯一）；再落空只记日志跳过（A 已断
+//         入口）。用 class_addMethod 加两只影子（只落该类，绝
+//         不用 ZHSwap 改这两个选择器；该类静态已核无自有
+//         setHidden:/didMoveToSuperview，addMethod 失败只跳过
+//         记日志）：setHidden: 要 NO 时计数并改钉 YES（super
+//         起点 = UIView 的 setHidden: IMP 直调，照 v4.3 写法）；
+//         didMoveToSuperview 先调 super（UIView IMP 直调），入
+//         父视图后计数、钉 hidden=YES 并 dispatch_async 主队
+//         列摘除（延迟摘除避开 addSubview 调用栈重入；摘除后
+//         再触发时 superview=nil、no-op 防循环）。
+//     诊断「横幅拦截」块加 v4.4 子块，放在 v4.3 子块之后、
+//     v3.12 子块之前（v3.12 无记录时会 return，放其后会被截
+//     断；v3.12 的 return 本身保持不动）。其余功能（玻璃/纯
+//     黑/设置/二级页跟随/v3.10–3.12/v4.3 拦截）逐字不动。
+//
 //// 纯黑背景口径（本轮静态定案，详见 PATCH_NOTES v3 段）：
 //   知乎颜色总发色点是 ZHThemeManage（ZHCoreTheme）：
 //     +colorWithName:ignoreNight: 先把名字经 performSelector 解析成 ZHColorModel 单例
@@ -2410,6 +2473,135 @@ static void ZPInstallGuideBubbleHooks(void) {
           gGuideReqHookInstalled, gGuideShadowOk);
 }
 
+// ---- v4.4 新增点（回答页搜索胶囊 SCFFloatingSearchWord，与上四家分开计数）----
+// 背景见文件头 v4.4 段。两条漏斗：
+//   A 入口：SCFFloatingSearchWordController 的
+//     -notifyContentRenderCompleted 是宿主解压的唯一 ObjC 入
+//     口（自有实现 0x1034b4334，类型 v16@0:8，静态已核在类自
+//     身方法表内）——ZHSwap 换计数空转：原实现先清
+//     isSuppressedUntilRenderCompleted 再调状态应用函数，空转
+//     后两者都不发生，controller 终生停在 suppressed 态。
+//     ZHSwap 只改该类自有实现、不污染父类。
+//   B 展示：SCFFloatingSearchWordView 若已被建出并入树（宿主
+//     改走 Swift 内部路径直调展示分支等），给它加 setHidden:/
+//     didMoveToSuperview 两只影子钉死并摘除（细则同 v4.3 B：
+//     class_addMethod 只落该类、super 起点用 UIView IMP 直调、
+//     异步摘除防重入/防循环）。
+static NSUInteger gSearchPillEntryBlockCount = 0; // A：入口拦截数
+static NSUInteger gSearchPillShowBlockCount = 0;  // B：展示拦截数
+static BOOL gSearchPillClassFound = NO;           // 指 view 类（诊断「类已找到」口径与 v4.3 对齐）
+static BOOL gSearchPillEntryHookInstalled = NO;
+static int gSearchPillShadowOk = 0;               // 应 2/2
+static IMP gSuperPillSetHidden = NULL;
+static IMP gSuperPillDidMove = NULL;
+
+static void ZP_Pill_notifyRenderDone(id self, SEL _cmd) {
+    gSearchPillEntryBlockCount++;
+}
+
+// B 影子一：setHidden:——要显形（NO）时计数、一律改钉 YES
+// （super 起点写法同 ZP_Guide_setHidden）。
+static void ZP_Pill_setHidden(id self, SEL _cmd, BOOL hidden) {
+    if (!hidden) gSearchPillShowBlockCount++;
+    if (gSuperPillSetHidden) {
+        ((void (*)(id, SEL, BOOL))gSuperPillSetHidden)(self, _cmd, YES);
+    } else {
+        struct objc_super sup = { self, class_getSuperclass(object_getClass(self)) };
+        ((void (*)(struct objc_super *, SEL, BOOL))objc_msgSendSuper)(&sup, _cmd, YES);
+    }
+}
+// B 影子二：didMoveToSuperview——先调 super，再在「已入父视
+// 图」时计数 + 钉 hidden=YES + 主队列异步摘除（理由同
+// ZP_Guide_didMoveToSuperview：避 addSubview 调用栈重入；
+// 摘除后再触发时 superview=nil 即 no-op；钉隐藏走 super IMP
+// 直调、不经自身 setHidden: 影子，避免同一次展示重复计数）。
+static void ZP_Pill_didMoveToSuperview(id self, SEL _cmd) {
+    if (gSuperPillDidMove) {
+        ((void (*)(id, SEL))gSuperPillDidMove)(self, _cmd);
+    } else {
+        struct objc_super sup = { self, class_getSuperclass(object_getClass(self)) };
+        ((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&sup, _cmd);
+    }
+    UIView *v = (UIView *)self; // SCFFloatingSearchWordView 为 UIView 子类（本体挂 iconImageView/titleLabel，静态已核）
+    if (v.superview == nil) return;
+    gSearchPillShowBlockCount++;
+    if (gSuperPillSetHidden) {
+        ((void (*)(id, SEL, BOOL))gSuperPillSetHidden)(self, @selector(setHidden:), YES);
+    } else {
+        ((void (*)(id, SEL, BOOL))objc_msgSend)(self, @selector(setHidden:), YES);
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [v removeFromSuperview];
+    });
+}
+
+// SCFFloatingSearchWordView 类定位：候选名直取 → 全类表一次
+// 性扫描。后缀 SCFFloatingSearchWordView 在全二进制类名中唯
+// 一（侦察时类表扫描只此一家命中），无需再加模块限定。
+static Class ZPFindSearchPillClass(void) {
+    Class c = NSClassFromString(@"ShortContainerFeature.SCFFloatingSearchWordView");
+    if (c) return c;
+    c = NSClassFromString(@"_TtC21ShortContainerFeature25SCFFloatingSearchWordView");
+    if (c) return c;
+    unsigned int total = (unsigned int)objc_getClassList(NULL, 0);
+    if (total == 0) return nil;
+    Class *list = (Class *)malloc(sizeof(Class) * total);
+    if (!list) return nil;
+    unsigned int filled = (unsigned int)objc_getClassList(list, (int)total);
+    unsigned int scan = filled < total ? filled : total; // 两次调用间类数若有变化，只扫已填充段
+    Class found = nil;
+    for (unsigned int i = 0; i < scan; i++) {
+        NSString *name = NSStringFromClass(list[i]);
+        if (name && [name hasSuffix:@"SCFFloatingSearchWordView"]) {
+            found = list[i];
+            break;
+        }
+    }
+    free(list);
+    return found;
+}
+
+// v4.4 安装（由 ZPInstallBannerHooks 在 v4.3 点之后调用，随段4
+// 在 +load 安装）：A/B 两漏斗逐个独立装，一处缺失/失败只跳过
+// 该处、记日志，不拖累其余段。
+static void ZPInstallSearchPillHooks(void) {
+    // A 入口漏斗：controller 类以 mangled 名注册（Swift 内部
+    // 类、无 ObjC 限定名），NSClassFromString 直取 mangled 名。
+    Class ctlCls = NSClassFromString(@"_TtC21ShortContainerFeature31SCFFloatingSearchWordController");
+    if (!ctlCls) ctlCls = NSClassFromString(@"ShortContainerFeature.SCFFloatingSearchWordController");
+    if (ctlCls) {
+        gSearchPillEntryHookInstalled = (ZHSwap(ctlCls, @selector(notifyContentRenderCompleted),
+                                                (IMP)ZP_Pill_notifyRenderDone) != NULL);
+        if (!gSearchPillEntryHookInstalled)
+            NSLog(@"[zhplugin] install segment banner(v4.4): notifyContentRenderCompleted swap failed");
+    } else NSLog(@"[zhplugin] install segment banner(v4.4): SCFFloatingSearchWordController missing, skip entry funnel");
+    // B 展示漏斗：先备 super 起点（UIView 两方法的 IMP），再给
+    // view 类加两只影子。绝不用 ZHSwap 改 setHidden:/
+    // didMoveToSuperview——该类无自有实现（静态已核），ZHSwap
+    // 会落到 UIView 实现上污染全家；若类已有自有实现致
+    // class_addMethod 失败，只跳过该影子。
+    Class pillCls = ZPFindSearchPillClass();
+    if (!pillCls) {
+        NSLog(@"[zhplugin] install segment banner(v4.4): SCFFloatingSearchWordView class not found, skip show funnel (entry funnel still on)");
+        return;
+    }
+    gSearchPillClassFound = YES;
+    Method mHidden = class_getInstanceMethod([UIView class], @selector(setHidden:));
+    gSuperPillSetHidden = mHidden ? method_getImplementation(mHidden) : NULL;
+    Method mMove = class_getInstanceMethod([UIView class], @selector(didMoveToSuperview));
+    gSuperPillDidMove = mMove ? method_getImplementation(mMove) : NULL;
+    if (class_addMethod(pillCls, @selector(setHidden:), (IMP)ZP_Pill_setHidden, "v20@0:8B16"))
+        gSearchPillShadowOk++;
+    else
+        NSLog(@"[zhplugin] install segment banner(v4.4): setHidden: shadow failed on SCFFloatingSearchWordView (own impl exists?), skip");
+    if (class_addMethod(pillCls, @selector(didMoveToSuperview), (IMP)ZP_Pill_didMoveToSuperview, "v16@0:8"))
+        gSearchPillShadowOk++;
+    else
+        NSLog(@"[zhplugin] install segment banner(v4.4): didMoveToSuperview shadow failed on SCFFloatingSearchWordView (own impl exists?), skip");
+    NSLog(@"[zhplugin] install segment banner(v4.4): entry=%d class=1 shadows=%d/2",
+          gSearchPillEntryHookInstalled, gSearchPillShadowOk);
+}
+
 static void ZPAppendBannerDiag(NSMutableString *s) {
     [s appendFormat:@"横幅拦截（v3.10）: 已装=%@\n", gBannerHookInstalled ? @"YES" : @"NO"];
     if (!gBannerBlockCounts || gBannerBlockCounts.count == 0) {
@@ -2449,6 +2641,14 @@ static void ZPAppendBannerDiag(NSMutableString *s) {
      gGuideClassFound ? @"YES" : @"NO", gGuideReqHookInstalled ? @"YES" : @"NO", gGuideShadowOk];
     [s appendFormat:@"  请求拦截（bubble/common/show） = %lu\n", (unsigned long)gGuideReqBlockCount];
     [s appendFormat:@"  展示拦截（GuideBubbleView 钉隐藏/摘除） = %lu\n", (unsigned long)gGuideShowBlockCount];
+    // v4.4 子块：回答页搜索胶囊（SCFFloatingSearchWord）——
+    // 类/入口点/影子安装状态 + 入口/展示两漏斗分开计数。位置
+    // 同 v4.3 子块的理由：在 v3.12 子块之前，避其无记录
+    // return 截断（v3.12 的 return 本身保持不动）。
+    [s appendFormat:@"横幅拦截（v4.4 搜索胶囊浮窗）: 类已找到=%@ 入口点已装=%@ 影子=%d/2\n",
+     gSearchPillClassFound ? @"YES" : @"NO", gSearchPillEntryHookInstalled ? @"YES" : @"NO", gSearchPillShadowOk];
+    [s appendFormat:@"  入口拦截（notifyContentRenderCompleted） = %lu\n", (unsigned long)gSearchPillEntryBlockCount];
+    [s appendFormat:@"  展示拦截（SCFFloatingSearchWordView 钉隐藏/摘除） = %lu\n", (unsigned long)gSearchPillShowBlockCount];
     // v3.12 子块：直答冷启气泡入口（ZHZhidaTab
     // tryShowColdStartBubble）单独计数，与 FloatNotice 两表分开。
     [s appendFormat:@"横幅拦截（v3.12 直答冷启气泡）: 已装=%@\n", gBanner312Installed ? @"YES" : @"NO"];
@@ -2544,6 +2744,9 @@ static void ZPInstallBannerHooks(void) {
     // ---- v4.3 新增点：创作引导气泡（独立安装函数，状态自记，
     // 不并入上面 ok/total 口径；与玻璃开关无关、常开）----
     ZPInstallGuideBubbleHooks();
+    // ---- v4.4 新增点：回答页搜索胶囊（独立安装函数，状态自
+    // 记，不并入上面 ok/total 口径；与玻璃开关无关、常开）----
+    ZPInstallSearchPillHooks();
     gBannerHookInstalled = (ok > 0);
     NSLog(@"[zhplugin] install segment banner: swapped %d/%d installed=%d v311 %d/%d v312=%d",
           ok, total, gBannerHookInstalled, gBanner311Ok, gBanner311Total, gBanner312Installed);
