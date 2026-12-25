@@ -1,4 +1,18 @@
-// HPSelfDraw-v1.0.m — 喂数版（feed-only）：底层补丁路线的数据面（v125 戳版 + 主程序 4 字节 NOP 专用）
+// HPSelfDraw-v1.1.m — 喂数版（feed-only）：底层补丁路线的数据面（v125 戳版 + 主程序 4 字节 NOP 专用）
+// v1.1 增量（针对 v1.0 真机三症状：首次进入闪退 / 深浅切换闪退 / 落焦文字蓝色）：
+//   ① 删除系统栏 items/selectedItem 直设——填充只写各子 VC 的 tabBarItem
+//     （沿 v0.6–v0.9 已验证口径），栏的 items 同步交还控制器自身的初始
+//     setup 流程；填充后 +0.4s 回读记 SYNC stockItems=<n> 作证。
+//   ② 删除属性偏移直读兜底（HSDTryPropertyBar 整段移除）：数据栏指针只
+//     来自 updateButton 接收者与三件套参数两条已验证路径。
+//   ③ 重建落定延迟：数据栏换人（重建）后进入落定模式，填充推迟到最后
+//     一轮 updateButton 之后 0.3s（每轮重置计时），等虎扑重建事务落定
+//     再写；轮询路径的填充尝试在落定期内同样推迟（FILL DEFER）。
+//   ④ 标题色回读再断言：每次刷色后 +0.6s 回读 tintColor 与外观实例，
+//     记 COLORS readback tintMatch/appMatch；被控制器踩掉就当场重刷。
+//   ⑤ 填充全程 @try/@catch 包裹：异常记 FILL EXCEPTION 并降级为不填，
+//     喂数失败最多是空栏，绝不带崩 App（硬信号类故障 catch 不住，靠
+//     ①②③ 的删除/推迟本身解决）。
 // 架构前提（RECON3 定案，设计 (c)）：主程序 createTabBar 末尾唯一的装配调用
 //   （0x1025b17c4 的 KVC setValue:forKeyPath:@"tabBar"）已被 NOP 掐断——
 //   虎扑自建栏照常被造、存入容器属性、被 config/换肤/选中簿记消费，但永远
@@ -8,15 +22,15 @@
 //   （深浅切换等）后按新栏数据重喂。
 // 数据触发：钩自建栏 updateButtonWithButton:selected:（v0.1 已验证签名
 //   v28@0:8@16B24）——接收者即数据来源栏本身；每次调用原样转调 orig 后，
-//   以 0.05s 去抖调度一次填充尝试（一轮 3 个按钮的调用合并为一次填充）。
+//   以去抖调度一次填充尝试（一轮 3 个按钮的调用合并为一次填充；首填
+//   0.05s、重建落定模式 0.3s，见文件头 ③）。
 //   另有开场轮询（0.3s/拍、约 30s）负责找容器并补做首填（防 updateButton
-//   轮次早于钩子安装的极端情况）；轮询还兜底捕获数据栏指针（见
-//   HSDTryPropertyBar 的守卫式属性直读，仅作指针发现、读到的指针必须过
-//   类校验才采用）。
+//   轮次早于钩子安装的极端情况）。
 // 填充：3 个按钮须个个有非空标题与普通图才动手（数据未齐只记 FILL SKIP
 //   等下一轮）；把 title/image/selectedImage 写进各子 VC 的 tabBarItem
-//   （图缩 28x28pt、AlwaysOriginal，沿 v0.9），再把系统栏 items 直接设为
-//   VC item 数组、selectedItem 设为 selectedIndex 处的 item。标题色沿
+//   （图缩 28x28pt、AlwaysOriginal，沿 v0.9）。系统栏 items 不直设——
+//   本架构下栏从未被替换，控制器把 VC item 同步进栏是初始 setup 的标准
+//   流程（v0.9 深浅周期翻车源于事后换栏，那种形态已不存在）。标题色沿
 //   v0.9 HSDApplyColors 口径：只写标题文字色的外观 + tintColor，不碰背景。
 //   填充幂等：以（栏指针 + 每按钮标题/两态图指针/两态色指针）为签名，
 //   签名未变直接跳过，重复轮次不重复写。
@@ -38,7 +52,6 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
-#import <mach-o/dyld.h>
 #import <string.h>
 
 #pragma mark - 日志核心（沿 v0.1/v0.5）
@@ -51,7 +64,7 @@ static BOOL gWritePending = NO;
 static NSString *HSDocPath(void) {
     NSArray *dirs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
     NSString *base = dirs.count ? dirs[0] : NSTemporaryDirectory();
-    return [base stringByAppendingPathComponent:@"HPSelfDraw-v1.0-log.txt"];
+    return [base stringByAppendingPathComponent:@"HPSelfDraw-v1.1-log.txt"];
 }
 
 static void HSDWriteFileNow(void) {
@@ -263,6 +276,17 @@ static BOOL gPatchAbsent = NO;               // PATCH ABSENT 锁存：置位后�
 static BOOL gStockClassNoted = NO;           // 系统栏类名非 UITabBar 本尊的提示只记一次
 static NSString *gLastFillSig = nil;         // retained：上一次完整填充的数据签名（幂等判据）
 static NSInteger gLastSel = -1;
+// v1.1 重建落定：数据栏换人即置位，此后填充一律推迟到最后一轮
+// updateButton 之后 0.3s（gSettleDeadline 随每轮调度顺延）；一次填充
+// 成功后清位。首轮填充（无换人）不进落定模式，沿用 0.05s 去抖。
+static BOOL gSettleMode = NO;
+static double gSettleDeadline = 0;
+// v1.1 标题色回读：记住最近一次成功刷色的落点（外观实例 + 选中色 +
+// 目标栏 + 代际），+0.6s 回读比对，被踩即重刷。外观/颜色 retained。
+static UITabBarAppearance *gAppliedAppearance = nil;
+static UIColor *gAppliedSelectedColor = nil;
+static UITabBar *gAppliedBar = nil;          // assign：栏与控制器同为进程级寿命
+static int gColorGen = 0;
 
 static void HSDNoteDataBar(id bar, const char *src); // 前置声明：三件套捕获口共用
 static void HSDScheduleFill(void);                   // 前置声明
@@ -461,7 +485,7 @@ static UIViewController *HSDFindContainer(void) {
     return nil;
 }
 
-#pragma mark - 数据栏指针捕获（updateButton 接收者为主、三件套参数为辅、属性直读兜底）
+#pragma mark - 数据栏指针捕获（updateButton 接收者为主、三件套参数为辅）
 
 // 记下数据来源栏：同一实例重复到达不记账；指针变了 = 虎扑重建了自建栏
 //（深浅切换整栏重造，RECON3 Q1），记 REFILL 并换用新栏（填充由调用方/
@@ -474,37 +498,22 @@ static void HSDNoteDataBar(id bar, const char *src) {
     gDataBar = [(UITabBar *)bar retain];
     [old release];
     if (rebuild) {
-        HSDLog(@"REFILL newBar=%p (custom bar rebuilt; refilling from new data source, via=%s)", (void *)bar, src);
+        // v1.1：重建即进落定模式——虎扑的重建事务（整栏重造 + config +
+        // UIKit trait 切换）先跑完，填充推迟到最后一轮 updateButton 后
+        // 0.3s。截止点由 HSDScheduleFill 随每轮调度顺延。
+        gSettleMode = YES;
+        gSettleDeadline = HSDElapsed() + 0.3;
+        HSDLog(@"REFILL newBar=%p (custom bar rebuilt; settle mode on, refill deferred until rebuild settles, via=%s)", (void *)bar, src);
     } else {
         HSDLog(@"BARSRC dataBar=%p via=%s", (void *)bar, src);
     }
 }
 
-// 兜底指针发现（仅开场轮询、且尚未经钩子捕获到数据栏时用）：RECON3 定案
-// 容器把自建栏存进自己的属性，其 Swift 字段偏移量存放在主程序全局量
-// VA 0x104f489e0。直读链：主程序镜像 slide → 全局量里的偏移（须落在
-// 0<off<4096 的合理区间）→ 容器 + 偏移处的指针 → 必须过自建栏类校验才
-// 采用。任一环不过即放弃且不再重试（gPropTried 锁存）。这只是「找指针」
-// 的只读动作，读到的栏仍只作数据来源——与全线纪律一致。
-static BOOL gPropTried = NO;
-static void HSDTryPropertyBar(void) {
-    if (gPropTried || gDataBar || !gContainer) return;
-    gPropTried = YES;
-    const char *img = _dyld_get_image_name(0);
-    if (!img || !strstr(img, "/hupu")) { HSDLog(@"BARSRC property-read skipped: image0=%s", img ? img : "(null)"); return; }
-    intptr_t slide = _dyld_get_image_vmaddr_slide(0);
-    uintptr_t globalVA = 0x104f489e0ULL;
-    uint64_t off = *(volatile uint64_t *)(globalVA + (uintptr_t)slide);
-    if (off == 0 || off >= 4096) { HSDLog(@"BARSRC property-read skipped: implausible ivar offset %llu", (unsigned long long)off); return; }
-    id candidate = *(id *)((char *)(id)gContainer + (ptrdiff_t)off);
-    if (candidate && gSwiftBarCls && [candidate isKindOfClass:gSwiftBarCls]) {
-        HSDLog(@"BARSRC property-read bar=%p verified as custom bar class", (void *)candidate);
-        HSDNoteDataBar(candidate, "property");
-    } else {
-        HSDLog(@"BARSRC property-read: candidate %p not a custom bar (class=%@); not adopted",
-               (void *)candidate, candidate ? NSStringFromClass([candidate class]) : @"(nil)");
-    }
-}
+// （v1.0 曾有的第三条捕获路径——按 RECON3 全局量 VA 0x104f489e0 直读
+// 容器属性偏移兜底找指针——已在 v1.1 整段删除：那是两级未验证的裸指针
+// 解引用，落在开场窗口执行，@try/@catch 兜不住 EXC_BAD_ACCESS，是
+// v1.0「首次进入闪退」的独立嫌疑。数据栏指针只保留上面两条已验证
+// 路径：updateButton 接收者、三件套 VO/VOI 参数。）
 
 #pragma mark - 标题色（沿 v0.9 HSDApplyColors 口径：只写标题色、不碰背景）
 // 数据口：数据栏按钮的 normalTitleColor / highlightTitleColor（v0.1 已验证
@@ -575,7 +584,37 @@ static void HSDApplyColors(UITabBar *stockBar, NSArray *btns) {
     stockBar.scrollEdgeAppearance = appearance;
     stockBar.tintColor = selectedColor;
     HSDLog(@"COLORS normal=%@ selected=%@", HSDColorDesc(normalColor), HSDColorDesc(selectedColor));
+    // v1.1：记下这次刷色的落点，供 +0.6s 回读比对（见 HSDColorReadback）。
+    [gAppliedAppearance release];
+    gAppliedAppearance = [appearance retain];
+    [gAppliedSelectedColor release];
+    gAppliedSelectedColor = [selectedColor retain];
+    gAppliedBar = stockBar;
+    gColorGen++;
     [appearance release];
+}
+
+// v1.1 标题色回读（刷色后 +0.6s 调度；代际已变说明已有更新一次刷色，
+// 本次回读作废）：回读目标栏的 tintColor 与 standardAppearance 实例，
+// 与刷色时的落点比对。任一对不上 = 刷色后被外部（控制器/UIKit 在
+// setup 收尾或 trait 切换时的自有刷新）踩掉——记 COLORS readback 并
+// 当场按当前数据栏按钮重刷一次（重刷会再排它自己的回读）。
+static void HSDColorReadback(void) {
+    if (gPatchAbsent) return;
+    UITabBar *bar = gAppliedBar;
+    if (!bar || !gAppliedAppearance || !gAppliedSelectedColor) return;
+    BOOL tintMatch = [bar.tintColor isEqual:gAppliedSelectedColor];
+    BOOL appMatch = (bar.standardAppearance == gAppliedAppearance);
+    HSDLog(@"COLORS readback tintMatch=%d appMatch=%d", tintMatch ? 1 : 0, appMatch ? 1 : 0);
+    if (tintMatch && appMatch) return;
+    if (!gDataBar) { HSDLog(@"COLORS readback: stomped but no data bar to re-assert from"); return; }
+    HSDLog(@"COLORS readback: appearance/tint stomped after apply; re-asserting");
+    HSDApplyColors(bar, HSDSortedButtons(gDataBar));
+    int gen = gColorGen;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (gen == gColorGen) HSDColorReadback();
+    });
 }
 
 #pragma mark - 填充（数据栏按钮 → 系统栏 item；幂等）
@@ -598,10 +637,16 @@ static UIImage *HSDResize28(UIImage *src) {
     return [out imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
 }
 
-// 一次填充尝试。顺序：PATCH ABSENT 守卫 → 数据就绪检查 → 签名幂等 →
-// 写 VC item → 系统栏 items 直设 + selectedItem → 标题色 → 记 FILL。
+// 一次填充尝试（本体；异常包裹见下方 HSDAttemptFill）。顺序：
+// PATCH ABSENT 守卫 → 落定期推迟 → 数据就绪检查 → 签名幂等 →
+// 写 VC item → 标题色 → 记 FILL → 排 SYNC/颜色回读。
 // 任何前置不过都只记一行日志返回，绝不半写。
-static void HSDAttemptFill(const char *via) {
+// 【v1.0 定案】本体绝不直写系统栏 items/selectedItem——控制器托管的
+// UITabBar 禁止外部改它的 items，v1.0 的 stockBar.items = … 抛
+// NSException「Directly modifying a tab bar managed by a tab bar
+// controller is not allowed.」（v1.0 真机日志逐 tick 实录），且该行在
+// HSDApplyColors 之前，异常一抛颜色永远到不了——蓝色即由此来。
+static void HSDAttemptFillBody(const char *via) {
     if (gPatchAbsent) return; // 锁存：补丁不在，永不写
     if (!gContainer || !gDataBar) return;
     UITabBar *stockBar = gContainer.tabBar;
@@ -616,6 +661,12 @@ static void HSDAttemptFill(const char *via) {
     if (!gStockClassNoted && [stockBar class] != [UITabBar class]) {
         gStockClassNoted = YES;
         HSDLog(@"STOCK class=%@ (UITabBar subclass, not Hupu's custom bar) -- feeding as the stock bar", NSStringFromClass([stockBar class]));
+    }
+    // v1.1 落定期推迟：重建事务未落定前不写（轮询路径也会走到这里，
+    // 一并推迟；钩子路径的调度本身已按落定延迟，这里是双保险）。
+    if (gSettleMode && HSDElapsed() < gSettleDeadline) {
+        HSDLog(@"FILL DEFER via=%s: rebuild settling (%.2fs left)", via, gSettleDeadline - HSDElapsed());
+        return;
     }
     NSArray *vcs = gContainer.viewControllers;
     NSArray *btns = HSDSortedButtons(gDataBar);
@@ -645,8 +696,9 @@ static void HSDAttemptFill(const char *via) {
         return;
     }
     if (gLastFillSig && [sig isEqualToString:gLastFillSig]) return; // 幂等：数据未变，不重复写
-    // 写各子 VC 的 tabBarItem。
-    NSMutableArray *items = [NSMutableArray arrayWithCapacity:n];
+    // 写各子 VC 的 tabBarItem——v1.1 唯一的 item 写入面（沿 v0.6–v0.9
+    // 已验证口径）。系统栏 items/selectedItem 绝不直设（见函数头定案）。
+    NSUInteger written = 0;
     for (NSUInteger i = 0; i < n; i++) {
         UIViewController *vc = vcs[i];
         UITabBarItem *item = vc.tabBarItem;
@@ -658,30 +710,55 @@ static void HSDAttemptFill(const char *via) {
             if (title) item.title = title;
             if (rN) item.image = rN;
             if (rH) item.selectedImage = rH;
-            [items addObject:item];
+            written++;
         }
     }
-    if (items.count != n) {
-        HSDLog(@"FILL SKIP via=%s: only %lu of %lu VC items available", via, (unsigned long)items.count, (unsigned long)n);
+    if (written != n) {
+        HSDLog(@"FILL SKIP via=%s: only %lu of %lu VC items available", via, (unsigned long)written, (unsigned long)n);
         return;
     }
-    // 系统栏 items 直设（不再依赖控制器把 VC item 同步进栏的时机——那正是
-    // v0.9 深浅周期翻车点），selectedItem 对齐容器 selectedIndex。
-    stockBar.items = items;
-    NSInteger sel = gContainer.selectedIndex;
-    if (sel >= 0 && sel < (NSInteger)items.count) stockBar.selectedItem = items[sel];
     HSDLog(@"FILL items=%lu src=%p via=%s", (unsigned long)n, (void *)gDataBar, via);
     HSDApplyColors(stockBar, btns);
     [gLastFillSig release];
     gLastFillSig = [sig copy];
+    gSettleMode = NO; // 本次填充即落定后的重填（或普通填充），落定模式服务完毕
+    // SYNC 回读（+0.4s）：读系统栏现任 items 数，证明控制器已把 VC item
+    // 同步进栏。若同步未发生，这行就是 SYNC stockItems=0，日志可判。
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        UITabBar *b = gContainer ? gContainer.tabBar : nil;
+        HSDLog(@"SYNC stockItems=%lu", (unsigned long)(b ? b.items.count : 0));
+    });
+    // 标题色回读（+0.6s，代际守卫）：见 HSDColorReadback。
+    int gen = gColorGen;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (gen == gColorGen) HSDColorReadback();
+    });
+}
+
+// 填充入口：全程 @try/@catch。喂数链里的任何 NSException 只记
+// FILL EXCEPTION 并降级为不填——绝不许把 App 带崩（v1.0 的钩子路径
+// 无包裹，异常直达未捕获即闪退）。注：EXC_BAD_ACCESS 类硬信号
+// catch 不住，那一类靠删除裸指针路径（v1.1 ②）本身解决。
+static void HSDAttemptFill(const char *via) {
+    @try {
+        HSDAttemptFillBody(via);
+    } @catch (NSException *e) {
+        HSDLog(@"FILL EXCEPTION %@ %@ via=%s", e.name, e.reason, via);
+    }
 }
 
 // 去抖调度：updateButton 一轮连发多次（每按钮一次），以代际计数合并为
-// 最后一发 +0.05s 的一次填充尝试。
+// 最后一发之后的一次填充尝试。延迟：首填 0.05s；重建落定模式 0.3s，
+// 且每轮调度顺延落定截止点——代际计数天然实现「最后一轮之后 0.3s」，
+// 等虎扑重建事务（整栏重造 + config + trait 切换）落定再写。
 static int gFillGen = 0;
 static void HSDScheduleFill(void) {
     int gen = ++gFillGen;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)),
+    double delay = gSettleMode ? 0.3 : 0.05;
+    if (gSettleMode) gSettleDeadline = HSDElapsed() + 0.3;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         if (gen == gFillGen) HSDAttemptFill("hook");
     });
@@ -750,7 +827,6 @@ static void HSDTick(void) {
         if (gContainer) {
             HSDPollSel();
             if (gTickCount <= 100) { // 开场窗：0.3s/拍 × 100 ≈ 30s
-                if (!gDataBar) HSDTryPropertyBar();
                 HSDAttemptFill("poll");
             }
         }
@@ -776,7 +852,7 @@ static void HSDInstall(void) {
     if (!gLog) {
         gLog = [[NSMutableString alloc] init];
         gStart = [[NSDate alloc] init];
-        HSDLog(@"HPSelfDraw-v1.0 feed-only install start");
+        HSDLog(@"HPSelfDraw-v1.1 feed-only install start");
     }
     if (!gSwiftBarCls) gSwiftBarCls = HPFindClass(@"_TtC4HPUI10HPUITabBar", @"HPUITabBar", @[@"Button", @"Config"]);
     if (!gSwiftBtnCls) gSwiftBtnCls = HPFindClass(@"_TtC4HPUI16HPUITabBarButton", @"HPUITabBarButton", @[]);
