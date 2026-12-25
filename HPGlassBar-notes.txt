@@ -1,0 +1,2 @@
+glassbuild retrigger notes
+v116 first push (commit 7099695b) produced no results after >30 min - presumed runner-acquisition stall (same pattern as hpselfdraw v0.1 run #2 / v0.2 run #4 / v0.4 run #1). This push is the single allowed retrigger; source HPGlassBar.m unchanged (md5 0cc890f3ad3e74d46a526a258b267c27).
