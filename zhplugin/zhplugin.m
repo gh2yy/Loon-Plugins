@@ -730,39 +730,65 @@
 //     泡·胶囊各段/纯黑/设置）与 v4.14 逐字一致。回
 //     滚 = v4.14。
 //
-//   v4.17（2026-12-25，修复版：原生栏重排预热，治冷
-//     启图标先大后小）：基线 v4.15（36 画布/32 墨迹，
-//     点选后稳态 28.5 为用户认可大小）。实测事实链：
-//     喂入墨迹 F → 冷启按 F 渲染、真人第一次点选触
-//     发重排后稳态 = F×0.89，此后恒定（v4.15
-//     32→28.5、v4.16 28.5→25.5，两组真机截图已
-//     量）——固定比例、非固定上限，改喂入尺寸追不平
-//     （v4.16 已证伪该路）；且 v4.15 诊断实录重排后
-//     _UITabButton 的 UIImageView 帧仍 36×36 不
-//     变，缩的是图内容本身的渲染比例。本版尺寸口径
-//     不动（仍 v4.15 的 36/32），只加一件：ZPSwap-
-//     SyncInner 每轮「刚重建 items」时（初装/同步重
-//     建/翻态重建全经同一 setItems 点），在同一轮内
-//     预热——程序化循环一次 selectedItem（邻格→回
-//     当前正确格）+ 对原生栏 layoutIfNeeded，把首点
-//     才来的那次重排提前到出生时触发，栏一出生即稳
-//     态；每次预热经 ZPSignalLog 落盘一行「预热: …」
-//     供导出核对。安全口径（静态已核）：编程式赋
-//     selectedItem 不回 delegate、不走路由漏斗、不
-//     排切页对账（本函数每轮同步本就编程式赋值、无
-//     回环）；全仓无 KVO 观察原生栏 selectedItem
-//     （grep 已核）；循环不改签名与 items 数，后续
-//     轮无重建即不再预热，无死循环；收尾下标 = 本
-//     轮刚同步好的 sel，与知乎当前 tab 一致。手段
-//     ②「items 数组原样重设」未采用：与刚执行完的
-//     setItems 同物重设至多重复一遍重建，真人首点
-//     与装栏的区别所在是选中变化与其后的布局冲刷，
-//     ③+①已覆盖。哪一味真正触发系统重缩静态不可
-//     判——待真机验：冷启第一眼即 28.5 稳态、首点
-//     不跳；导出诊断应见预热行已跑。其余（去文字/
-//     颜色/层级维护/对账/保险丝/落盘/红点/横幅·气
-//     泡·胶囊各段/纯黑/设置）与 v4.15 逐字一致。
-//     回滚 = v4.15（或 v4.14 定版）。
+//   v5（2026-12-25，架构切换版：底栏换回全自绘）：基线
+//     v4.15 源码。起因——原生换装线（v4.7–v4.17）的图标
+//     大小始终受系统 UITabBar 图槽摆布：v4.15/v4.16 真机
+//     实测「冷启大、点一次变小」且缩幅是固定比例 ≈0.89
+//     而非固定上限，改喂入尺寸（v4.16）与重排预热
+//     （v4.17）两路连败；用户拍板换回全自绘栏——原话
+//     「换回全自绘栏，大小我说了算」「咱不是折腾，咱是
+//     要把原理搞清楚，要搞就是要搞完美」。本版形态：
+//       ①底栏 = v4 线全自绘：玻璃胶囊 + 透明
+//         UISegmentedControl 借系统透镜（可拖/拖动放大/
+//         弹簧全由系统给、段内不塞内容——v4.5 已证伪勿
+//         重试）+ 自绘图标按钮盖上层；四 tab（云配置
+//         序、排除 identifier 8）、只图标无文字。
+//       ②图标自绘落位：抓原图经 ZPSelfNormImage 规格
+//         化——连通域量墨（ZPImageInkRect 沿 v4.13 口
+//         径）后等比缩放使墨迹长边 = 28.5pt（原生线真
+//         机稳态、用户认可的大小）、墨心钉 36×36 画布
+//         正中，墨迹恒在画布内不出界；两态同色口径沿
+//         v4.14：AlwaysOriginal 直用原图、全程零 tint
+//         （浅色实心黑/深色实心白由图片本体携带）；头
+//         像同链 + 圆形裁剪。大小由我方栅格决定、与系
+//         统图槽无关，永不跳变。已知取舍（用户已接
+//         受）：透镜滑过时图标不被透镜重染色。
+//       ③红点/数字角标自绘：位置按 v4 已验证锚点公式
+//         推广到实测墨迹框——红点 8×8、圆心 =（墨右
+//         −2, 墨顶 +1）；角标高 16、左缘 = 墨右 −8、
+//         纵心 = 墨顶 +2（墨迹框 = 按钮内实测落位，
+//         墨迹不可测时回落 28.5 居中方框；公式代入 v4
+//         的 28 图框逐项复现 v4 的 dot/badge 帧）。
+//     换装线教训移植清单（不许退回 v4.4 老做法）：
+//       ①位置（v4.9）：host 不再挂 keyWindow、不冻结
+//         出生帧——改挂原栏归档的原父视图，y 每轮按父
+//         视图当前 bounds 推导（底边距恒 21pt、胶囊
+//         62pt 高，与原生线定案位置一致）。
+//       ②层级（v4.11）：知乎切页把新页视图全幅盖上来
+//         且只给自家原栏提层——同步回路每轮检查自绘
+//         host 位次，其上有兄弟视图即 bringSubviewTo-
+//         Front 提回最前并落盘记一行（提层计数进诊
+//         断）。
+//       ③显隐（v4.8/v4.9）：跟随知乎 show/hide 信号的
+//         现行信号钩与 setHidden: 镜像逐字保留；路由
+//         后 +0.45s 对账回路改自绘口径（ZPSelfRecon-
+//         cileCheck：判据与 v4.9 同构——自绘当班/胶囊
+//         在位/原栏实藏/无门面藏/无显写入/控制器漏斗
+//         可达/needHide=NO 全满足才走控制器自家漏斗补
+//         显，账本脱钩先修账本），防「切页后栏消失」
+//         复发。
+//       ④原栏：照旧摘除作数据源、永不改指
+//         controller.tabBar（硬约束）；路由照旧按下标
+//         →model→漏斗 didClickTabBarItem:model；深浅
+//         就地换肤同步（ZHGlassApplyTheme 每轮钉）。
+//       ⑤原生换装路径本版停用：ZPSwapSync 不再被
+//         ZHApplyBar 调用（代码保留、诊断注明停用）；
+//         摘除守卫不再认换装停用态；玻璃开关语义 = 自
+//         绘栏。纯黑、弹窗三拦（v4.3 气泡/v4.4 搜索胶
+//         囊/v3.12 直答冷启气泡）与其余各段逐字不动。
+//     诊断：自绘栏一节新增胶囊底边距实测、图标绘制口
+//     径、提层次数 + 最近压住者、逐槽红点/角标状态。
+//     回滚 = v4.14（定版）/ v4.4。
 //
 //// 纯黑背景口径（本轮静态定案，详见 PATCH_NOTES v3 段）：
 //   知乎颜色总发色点是 ZHThemeManage（ZHCoreTheme）：
@@ -822,7 +848,7 @@
 #import <execinfo.h>
 #import <unistd.h> // v4.10：会话标记用 getpid
 
-static char kNavHostKey;   // 自建导航容器（透明 UIView，挂 keyWindow）
+static char kNavHostKey;   // 自建导航容器（透明 UIView，v5 起挂原栏归档的原父视图）
 static char kNavGlassKey;  // 导航玻璃面（ZPGlassView，垫在容器内 index 0）
 static char kNavSegKey;    // 透明分段控件（ZPGlassSegmentedControl N 段，借系统透镜，v4/v4.2）
 static char kNavSegBarKey; // 分段控件回指原栏（ASSIGN，路由取 model 用，v4）
@@ -855,6 +881,8 @@ static char kNavReconSchedKey; // 对账排队计数（NSNumber，v4.9，诊断�
 static char kNavReconActKey;   // 对账执行计数（NSNumber，v4.9，诊断用）
 static char kNavReconSkipKey;  // 对账跳过计数（NSNumber，v4.9，诊断用）
 static char kNavReconLastKey;  // 最近一次对账决定（NSString，RETAIN，v4.9，诊断用）
+static char kNavFrontCntKey;   // 自绘胶囊提层次数（NSNumber，v5：v4.11 层级维护移植到自绘 host）
+static char kNavFrontLastKey;  // 最近一次压住自绘胶囊的兄弟视图类名（NSString，RETAIN，v5，诊断用）
 static NSTimeInterval gZP49FacadeHideAt = 0; // ZHAppModuleAPI 门面最近一次藏调用时刻（NSDate 参考时刻口径，v4.9 门面观察钩写、对账读）
 static NSInteger gZP49FacadeHideCnt = 0;     // ZHAppModuleAPI 门面藏调用总计数（v4.9，诊断用）
 static char kSchedKey;     // 已排队布局标记
@@ -934,6 +962,10 @@ static void ZPAppendSignalDiag(NSMutableString *s); // 前置声明，定义在�
 static void ZPSwapRemoveDots(UIView *bar); // 前置声明，定义在换装节（v4.7：红点浮层撤除，摘除节换保留时先用）
 static void ZPSwapApplyDotVisibility(UIView *bar); // 前置声明，定义在换装节（v4.7：setHidden: 钩子同轮重算红点显隐）
 static void ZPSwapScheduleReconcile(UIView *bar); // 前置声明，定义在换装节（v4.9：切页后对账排队，路由点先用）
+static void ZPSwapReconRecord(UIView *bar, NSString *decision, BOOL acted); // 前置声明，定义在换装节（v4.9：对账记录，v5 自绘对账共用）
+static BOOL ZPImageInkRect(UIImage *img, CGRect *outInk); // 前置声明，定义在换装节（v4.13 连通域量墨，v5 自绘规格化先用）
+static UIImage *ZPSelfNormImage(UIImage *img, BOOL avatar, CGRect *outInk); // 前置声明，定义在布局节前（v5 自绘图标规格化）
+static void ZPSelfScheduleReconcile(UIView *bar); // 前置声明，定义在换装节后（v5：自绘栏切页后对账排队，路由点先用）
 static void ZPSignalLog(NSString *line); // 前置声明，定义在跟随节（v4.8 基础设施，v4.9 对账先用）
 static UIWindow *ZPKeyWindow(void); // 前置声明，定义在布局节（导航落位用）
 static NSString *ZPBuildDiagnostics(void); // 前置声明，定义在设置页节（诊断行）
@@ -1190,17 +1222,24 @@ static BOOL gNavUserTapped = NO;
 // didClickTabBarItem:（原 item 的 itemControlClick 同一入口）。
 @interface ZPNavButton : UIControl {
     UIImageView *_iconView;
-    UILabel *_titleLabel;
+    UILabel *_titleLabel; // v5 停用（只图标）：对象保留、恒 hidden，dealloc 口径不变
     UILabel *_badgeLabel; // 未读角标（数字，v4.2 从原 item redDotLabel 同步）
     UIView *_dotView;     // 未读红点（无数字，v4.2 从 dotContainerView 同步）
     UIView *_bar;   // assign：原栏（按钮由 associated 挂在原栏上，生命周期从属原栏）
     id _model;      // RETAIN：原栏 item 的 model（点击回链用）
     BOOL _navSelected;
+    UIImage *_srcImg;   // assign（仅作指针同一性判据）：上轮同步的源图，v5
+    BOOL _srcAvatar;    // 上轮同步的头像形态，v5
+    CGRect _inkRect;    // 规格化后墨迹框（36×36 画布坐标），红点/角标锚点用，v5
+    BOOL _hasInk;       // 是否有有效规格化图（无图时锚点回落 28.5 居中方框），v5
 }
 - (void)zpSetBar:(UIView *)bar model:(id)model;
 - (UIView *)zpBar;
 - (id)zpModel;
-- (void)zpSyncIcon:(UIImage *)img avatar:(BOOL)avatar srcTint:(UIColor *)tint;
+- (void)zpSyncIconSource:(UIImage *)img avatar:(BOOL)avatar;
+- (NSString *)zpBadgeText;
+- (BOOL)zpBadgeShown;
+- (BOOL)zpDotShown;
 - (void)zpSyncTitle:(NSString *)title font:(UIFont *)font color:(UIColor *)color;
 - (void)zpSyncBadgeText:(NSString *)text visible:(BOOL)visible
              dotVisible:(BOOL)dotVisible bgColor:(UIColor *)bg font:(UIFont *)font;
@@ -1216,6 +1255,7 @@ static BOOL gNavUserTapped = NO;
         [self addSubview:_iconView];
         _titleLabel = [[UILabel alloc] initWithFrame:CGRectZero];
         _titleLabel.textAlignment = NSTextAlignmentCenter;
+        _titleLabel.hidden = YES; // v5：只图标、无文字（标题同步通路停用）
         [self addSubview:_titleLabel];
         _badgeLabel = [[UILabel alloc] initWithFrame:CGRectZero];
         _badgeLabel.textAlignment = NSTextAlignmentCenter;
@@ -1245,13 +1285,23 @@ static BOOL gNavUserTapped = NO;
 }
 - (void)layoutSubviews {
     [super layoutSubviews];
-    CGFloat w = self.bounds.size.width;
-    _iconView.frame = CGRectMake((w - 28) / 2, 9, 28, 28);
+    CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
+    // v5：只图标——36×36 画布在按钮内居中（槽高 62 → 纵 13..49，
+    // 墨心恒在按钮正中）；标题标签停用、不再落位。
+    _iconView.frame = CGRectMake((w - 36) / 2, (h - 36) / 2, 36, 36);
     _titleLabel.frame = CGRectMake(0, 40, w, 13);
-    // 角标贴图标右上角（原版 redDotLabel 同位）：高 16、宽随文字
+    // 红点/角标锚点（v5）：按实测墨迹框（按钮坐标 = 画布墨迹框 +
+    // 图标视图原点）落位——红点 8×8、圆心 =（墨右 −2, 墨顶 +1）；
+    // 角标高 16、左缘 = 墨右 −8、纵心 = 墨顶 +2、宽随文字。公式
+    // 由 v4 已验证锚点推广：代入 v4 的 28 图框（墨迹充满图框、
+    // 图框在 ((w−28)/2, 9)）逐项复现 v4 的 dot/badge 帧。墨迹未
+    // 测得（无图）时回落定版绘制口径的 28.5 居中方框。
+    CGRect ink = _hasInk ? CGRectOffset(_inkRect, _iconView.frame.origin.x,
+                                        _iconView.frame.origin.y)
+                         : CGRectMake((w - 28.5) / 2, (h - 28.5) / 2, 28.5, 28.5);
     CGFloat bw = MAX(16, [_badgeLabel sizeThatFits:CGSizeMake(60, 16)].width + 8);
-    _badgeLabel.frame = CGRectMake((w + 28) / 2 - 8, 3, bw, 16);
-    _dotView.frame = CGRectMake((w + 28) / 2 - 6, 6, 8, 8);
+    _badgeLabel.frame = CGRectMake(CGRectGetMaxX(ink) - 8, CGRectGetMinY(ink) - 6, bw, 16);
+    _dotView.frame = CGRectMake(CGRectGetMaxX(ink) - 6, CGRectGetMinY(ink) - 3, 8, 8);
 }
 - (void)zpSetBar:(UIView *)bar model:(id)model {
     _bar = bar;
@@ -1259,16 +1309,25 @@ static BOOL gNavUserTapped = NO;
 }
 - (UIView *)zpBar { return _bar; }
 - (id)zpModel { return _model; }
-- (void)zpSyncIcon:(UIImage *)img avatar:(BOOL)avatar srcTint:(UIColor *)tint {
-    if (_iconView.image != img) _iconView.image = img;
-    if (tint && _iconView.tintColor != tint) _iconView.tintColor = tint;
-    // 头像圆形、图标方形：只在形态变化时写 layer（幂等）
-    CGFloat want = avatar ? 14 : 0;
-    if (_iconView.layer.cornerRadius != want) {
-        _iconView.layer.cornerRadius = want;
-        _iconView.layer.masksToBounds = avatar;
-    }
+- (void)zpSyncIconSource:(UIImage *)img avatar:(BOOL)avatar {
+    // v5：图标由我方规格化绘制（ZPSelfNormImage：墨迹长边
+    // 28.5pt、墨心钉 36×36 画布正中、AlwaysOriginal 零 tint；
+    // 头像同链且圆形已在栅格内裁好，视图层不再写 cornerRadius）。
+    // 源图指针/头像形态未变则整步跳过——规格化是纯函数、同源
+    // 同果，免每轮维护重渲；变化才重规格化并按新墨迹框重排锚点。
+    if (img == _srcImg && avatar == _srcAvatar) return;
+    _srcImg = img;
+    _srcAvatar = avatar;
+    CGRect ink = CGRectZero;
+    UIImage *norm = ZPSelfNormImage(img, avatar, &ink);
+    _hasInk = (norm != nil);
+    _inkRect = ink;
+    if (_iconView.image != norm) _iconView.image = norm;
+    [self setNeedsLayout];
 }
+- (NSString *)zpBadgeText { return _badgeLabel.text; }
+- (BOOL)zpBadgeShown { return !_badgeLabel.hidden; }
+- (BOOL)zpDotShown { return !_dotView.hidden; }
 - (void)zpSyncTitle:(NSString *)title font:(UIFont *)font color:(UIColor *)color {
     if (title && ![title isEqualToString:_titleLabel.text]) _titleLabel.text = title;
     if (font && _titleLabel.font != font) _titleLabel.font = font;
@@ -1599,6 +1658,7 @@ static NSTimeInterval gNavLastRouteAt = 0;
     if ([bar respondsToSelector:@selector(didClickTabBarItem:)])
         ((void (*)(id, SEL, id))objc_msgSend)(bar, @selector(didClickTabBarItem:), model);
     ZHRequestApply(bar); // 点选后排一轮维护，选中态即时跟上
+    ZPSelfScheduleReconcile(bar); // v5：切页后对账排队（+0.45s 复查，判据同 v4.9、只走控制器自家漏斗补显）
 }
 - (void)zpSegChanged:(UISegmentedControl *)seg {
     [self zpRouteSegment:seg.selectedSegmentIndex seg:seg];
@@ -1748,7 +1808,9 @@ static UISegmentedControl *ZHNavSegForBar(UIView *bar) {
 #pragma mark - 布局（正式版：apply 幂等：开 -> 自建导航落位+隐藏原栏；关 -> 还原原栏+移除自建栏）
 
 // 导航几何（N 槽，v4.2）：槽宽 86、栏高 62、两侧内边距 10，
-// 四 tab 总宽 364；底部居中，胶囊底边距屏幕底部 23pt。
+// 四 tab 总宽 364；底部居中。v5 起 host 挂原栏原父视图、胶囊
+// 底边距父视图底边恒 21pt（移植 v4.9 定案位置；v4 时代是挂
+// keyWindow、底边距 23）。
 static const CGFloat kNavSlotW = 86, kNavBarH = 62, kNavPadX = 10;
 
 // keyWindow 选取（与 ZPAppIsNight 同口径：windows 里找 isKeyWindow，回落第一只）
@@ -1808,16 +1870,56 @@ static NSMutableArray *ZHNavButtonsForBar(UIView *bar, NSInteger count) {
     return btns;
 }
 
-// 把一只原栏 item 的数据同步进自建按钮（图标/头像、标题文/字体/
-// 色、点击回链用的 bar+model）。
+// 自绘图标规格化（v5 定版口径）：输出画布 36×36pt。定标按
+// 墨迹：以 ZPImageInkRect（v4.13 连通域口径：alpha>12 掩码做
+// 8 连通分量、剔除质量 < 最大分量 1% 的碎块，防源图角部杂点
+// 拉偏——v4.12 前科）实测墨迹框为准，等比缩放使墨迹长边 =
+// 28.5pt（原生换装线真机稳态、用户认可的大小）、墨心钉画布
+// 正中——墨迹恒落在画布内（28.5 < 36、四边至少留 3.75pt；源
+// 图透明边距可被画布裁、字形本体不裁）。墨迹量测失败（无
+// CGImage/全透明/墨迹过小）回落整图外接框作墨迹、同口径定
+// 标。渲染一律 AlwaysOriginal 直用原图（v4.14 颜色口径：两态
+// 差异由图片本体携带、全程不写 tint——浅色实心黑/深色实心
+// 白）；头像同链（按其墨迹定标 + 圆形裁剪按绘入矩形内切椭
+// 圆）。outInk 带回墨迹在画布内的落位框（红点/角标锚点用）。
+// 大小由本栅格决定、与系统 UITabBar 图槽无关——这是 v5 换
+// 回自绘的核心：永不跳变（v4.15–v4.17 的 ≈0.89 重排缩放只
+// 发生在系统图槽内）。纯函数、无状态。
+static UIImage *ZPSelfNormImage(UIImage *img, BOOL avatar, CGRect *outInk) {
+    if (outInk) *outInk = CGRectZero;
+    if (!img) return nil;
+    CGRect ink;
+    if (!ZPImageInkRect(img, &ink) || ink.size.width < 2 || ink.size.height < 2)
+        ink = CGRectMake(0, 0, img.size.width, img.size.height);
+    CGFloat inkLong = MAX(ink.size.width, ink.size.height);
+    if (inkLong <= 0) // 退化图（零尺寸）：原样改渲染模式返回，不进渲染器
+        return [img imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+    CGFloat s = 28.5 / inkLong;
+    CGSize ds = CGSizeMake(img.size.width * s, img.size.height * s);
+    CGFloat dx = 18.0 - (ink.origin.x + ink.size.width / 2) * s;
+    CGFloat dy = 18.0 - (ink.origin.y + ink.size.height / 2) * s;
+    CGRect draw = CGRectMake(dx, dy, ds.width, ds.height);
+    UIGraphicsImageRenderer *renderer =
+        [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(36, 36)];
+    UIImage *out = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        (void)ctx;
+        if (avatar) [[UIBezierPath bezierPathWithOvalInRect:draw] addClip];
+        [img drawInRect:draw];
+    }];
+    [renderer release];
+    if (outInk)
+        *outInk = CGRectMake(ink.origin.x * s + dx, ink.origin.y * s + dy,
+                             ink.size.width * s, ink.size.height * s);
+    return [out imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+}
+
+// 把一只原栏 item 的数据同步进自建按钮（图标/头像、点击回链
+// 用的 bar+model；v5 起无标题同步——只图标）。
 static void ZPSyncNavButton(ZPNavButton *btn, UIView *bar, UIView *item) {
     [btn zpSetBar:bar model:ZHItemModel(item)];
-    BOOL avatar = NO; UIColor *tint = nil;
-    UIImage *img = ZHItemIcon(item, &avatar, &tint);
-    [btn zpSyncIcon:img avatar:avatar srcTint:tint];
-    UILabel *lab = (UILabel *)ZHGetObj(item, @"titleLable");
-    if ([lab isKindOfClass:[UILabel class]])
-        [btn zpSyncTitle:lab.text font:lab.font color:lab.textColor];
+    BOOL avatar = NO;
+    UIImage *img = ZHItemIcon(item, &avatar, NULL); // v5：不回读 srcTint（颜色口径 AlwaysOriginal，同 v4.14）
+    [btn zpSyncIconSource:img avatar:avatar];
     // 红点/角标（v4.2）：原 item 的 redDotLabel（数字）与
     // dotContainerView（纯红点）显隐/文字/底色/字体照抄同步；
     // 数据由模型 badgeText/redDotShown 经 bind KVO 喂给 item。
@@ -1884,16 +1986,16 @@ static BOOL ZPSwapDisabled(UIView *bar) {
 // v4.7 补：换装保险丝跳闸是第二个放回口（数据判据命中/构建异
 // 常时由 ZPSwapTripFuse 放回并停用换装）——那是「原生栏不可
 // 信、原栏当班」的收敛态，不是未建成就绪兜底，与修 B 不冲突。
+// v5 补：换装停用后摘除不再认 ZPSwapDisabled——自绘栏是唯一
+// 显示路径，保险丝/落盘关态与摘除无关（守卫已删，见函数体）。
 static UIView *gDetachedBar = nil; // RETAIN：当前被摘除的原栏（数据源 + 放回用）
 static void ZHNavDetachBar(UIView *bar) {
     if (!bar || !ZHGlassEnabled()) return;
-    // v4.7 换装守卫：换装停用（本会话已回滚 / 落盘关态）时原
-    // 栏必须留在树内当班，一律不摘——保险丝放回原栏经出生钩
-    // 同步再入此处，此守卫压住「放回即被摘」的死循环；玻璃关
-    // 由上面的开关检查先行拦下。其余情形（换装当班/构建中/
-    // 未就绪回落胶囊）摘除都是正道：原栏退居数据源、原生栏
-    // 或胶囊进它的原槽位。出生钩/启动清扫的直接调用同受守卫。
-    if (ZPSwapDisabled(bar)) return;
+    // v5：玻璃开即摘（自绘栏唯一显示路径）——v4.7 的换装守卫
+    // （认已回滚/落盘关态不摘）已删：换装本版停用，那套状态与
+    // 摘除无关；玻璃关由上面的开关检查先行拦下（关时走
+    // ZHRestoreOriginalBar 放回，放回经出生钩再入时开关已关、
+    // 天然不被摘，无死循环）。
     if (gDetachedBar == bar && !bar.superview) return; // 已摘除且就是保留的那只
     UIView *parent = bar.superview;
     if (parent) {
@@ -1927,7 +2029,7 @@ static BOOL ZHNavSlotsIdentified(UIView *bar) {
 // 径），后续知乎事件（setItems/select/主题钩子）仍可把识别补完。
 // 在途标记保证全程只有一条链（各处重复呼叫都被它合并）。
 static BOOL ZHNavIsBuilt(UIView *bar) {
-    if (ZPSwapState(bar) == ZPSwapLive) return YES; // v4.7：换装当班即视为建成（清扫/重试链据此收工）
+    // v5：建成 = 自绘 host 在位 + 玻璃面在 + 本栏正是被摘保留的那只
     UIView *host = objc_getAssociatedObject(bar, &kNavHostKey);
     return host && host.superview && objc_getAssociatedObject(bar, &kNavGlassKey) &&
            gDetachedBar == bar;
@@ -1991,8 +2093,19 @@ static void ZHNavNoteFollow(UIView *bar, BOOL hidden, NSString *src) {
 //   原栏——摘除/放回由出生钩与开关路径负责，布局节不碰。
 static void ZHLayoutGlassNav(UIView *bar) {
     ZHRegisterBar(bar);
-    UIWindow *win = ZPKeyWindow();
-    if (!win || win.bounds.size.width < 100) { ZHNavKickRetry(bar); return; }
+    // v5 位置口径（移植 v4.9）：host 挂原栏归档的原父视图，纵
+    // 向每轮按父视图当前 bounds 推导——不挂 keyWindow、不冻结
+    // 出生帧（v4.9 定案：出生帧是布局未定型时的值，照抄会整栏
+    // 下沉 34pt）。父视图未记录（栏还没被摘过）先补摘；仍取不
+    // 到则排重试、本轮不施工。
+    UIView *parent = objc_getAssociatedObject(bar, &kNavOrigParentKey);
+    if (!parent && bar.superview) {
+        ZHNavDetachBar(bar);
+        parent = objc_getAssociatedObject(bar, &kNavOrigParentKey);
+    }
+    if (!parent || parent.bounds.size.width < 100) { ZHNavKickRetry(bar); return; }
+    CGFloat parentW = parent.bounds.size.width;
+    CGFloat parentH = parent.bounds.size.height;
 
     // 恢复的 tab（v4.2）：bar.items 全量排除中间 +；未读到时用上
     // 轮数量（无记录按四 tab）占位建胶囊，宽度先到位不跳动。
@@ -2007,14 +2120,46 @@ static void ZHLayoutGlassNav(UIView *bar) {
     // 槽宽：86 定档（四 tab 总宽 364）；tab 多/屏窄时自适应，
     // 两侧至少留 16 边距，不超屏宽。
     CGFloat slotW = kNavSlotW;
-    CGFloat maxSlot = (win.bounds.size.width - 32 - kNavPadX * 2) / n;
+    CGFloat maxSlot = (parentW - 32 - kNavPadX * 2) / n;
     if (slotW > maxSlot) slotW = MAX(56, maxSlot);
 
     UIView *host = ZHNavHostForBar(bar);
-    if (host.superview != win) [win addSubview:host]; // 只挂一次、不重排
+    if (host.superview != parent) { // 入树/被外部移除后重挂：回原栏归档位次
+        NSNumber *idxN = objc_getAssociatedObject(bar, &kNavOrigIndexKey);
+        NSUInteger at = idxN ? idxN.unsignedIntegerValue : parent.subviews.count;
+        if (at > parent.subviews.count) at = parent.subviews.count;
+        [parent insertSubview:host atIndex:at];
+    } else {
+        // v5 层级维护（移植 v4.11）：知乎切页把新子页视图追加到
+        // 控制器 view 顶层、事后只给自家原栏提层（原栏已摘、该
+        // 提层是 no-op），自绘 host 按归档位次入树后会被后入的
+        // 子页视图压住（RN 页全幅铺底、盖得最严）。每轮检查：
+        // host 之上有任何兄弟视图即把它提回最前，并落盘记一行
+        // （压住者类名）+ 提层计数（诊断判读）。只动 host 自身
+        // 位次，不碰知乎任何视图与信号。
+        NSArray *subs = parent.subviews;
+        NSUInteger hi = [subs indexOfObjectIdenticalTo:host];
+        if (hi != NSNotFound && hi + 1 < subs.count) {
+            UIView *cover = subs.lastObject;
+            [parent bringSubviewToFront:host];
+            NSNumber *fc = objc_getAssociatedObject(bar, &kNavFrontCntKey);
+            objc_setAssociatedObject(bar, &kNavFrontCntKey,
+                                     @((fc ? fc.unsignedLongValue : 0) + 1),
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(bar, &kNavFrontLastKey,
+                                     NSStringFromClass(object_getClass(cover)),
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            ZPSignalLog([NSString stringWithFormat:
+                @"提层: 自绘胶囊被 %@ 压住，已提至最前",
+                NSStringFromClass(object_getClass(cover))]);
+        }
+    }
     CGFloat W = slotW * n + kNavPadX * 2;
-    CGRect hf = CGRectMake((win.bounds.size.width - W) / 2,
-                           win.bounds.size.height - 23 - kNavBarH,
+    // 胶囊 62pt 高、底边距恒 21pt（与原生线 v4.9 定案位置一
+    // 致）；y 每轮按父视图当前高现算、永不冻结——父高定型后
+    // 自动归位。
+    CGRect hf = CGRectMake((parentW - W) / 2,
+                           parentH - 21 - kNavBarH,
                            W, kNavBarH);
     if (!CGRectEqualToRect(host.frame, hf)) host.frame = hf;
     // 跟随原栏显隐（v3.9）：原栏当前 hidden 实值即知乎的显隐意
@@ -2618,7 +2763,6 @@ static NSInteger ZPSwapSyncInner(UIView *bar, NSArray *models) {
     // 一律直建在原生栏身上（虎扑 v0.9 教训：不靠任何控制器
     // 侧同步）。
     NSString *lastSig = objc_getAssociatedObject(bar, &kNavProbeSigKey);
-    BOOL rebuilt = NO; // v4.17：本轮是否刚重建 items（重排预热的触发判据）
     if (![sig isEqualToString:lastSig] || nb.items.count != (NSUInteger)n) {
         NSMutableArray *items = [NSMutableArray array];
         for (NSInteger i = 0; i < n; i++) {
@@ -2648,7 +2792,6 @@ static NSInteger ZPSwapSyncInner(UIView *bar, NSArray *models) {
         [ap release];
         objc_setAssociatedObject(bar, &kNavProbeSigKey, sig,
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        rebuilt = YES;
     }
     // 保险丝数据判据：整表重建后原生 items 数必须与 models
     // 一致（只认数据、不看 frame/形态）。
@@ -2699,28 +2842,6 @@ static NSInteger ZPSwapSyncInner(UIView *bar, NSArray *models) {
     if (nb.items.count == (NSUInteger)n &&
         nb.selectedItem != nb.items[sel])
         nb.selectedItem = nb.items[sel];
-    // v4.17 重排预热（治冷启图标先大、真人首点后等比缩
-    // 到 0.89 的跳变）：本轮刚重建 items 时，在同一轮内
-    // 把「首点才触发的那次重排」提前触发——程序化循环
-    // 一次 selectedItem（切到邻格再切回当前正确格 sel）
-    // + 对原生栏强制走一遍布局，使栏一出生即稳态。安
-    // 全口径（静态已核）：编程式赋 selectedItem 不回
-    // delegate（本函数每轮同步本就如此、无回环），不
-    // 走路由漏斗、不排切页对账；全仓无 KVO 观察原生栏
-    // 的 selectedItem/items；循环不改签名与 items 数，
-    // 后续轮次无重建即不再预热，无死循环；两次赋值同
-    // 在一轮内同步完成、中间无帧提交，收尾恒为 sel。
-    // 哪一味真正触发系统重缩静态不可判，待真机验（判
-    // 读：冷启首帧大小 + 本行落盘记录是否已跑）。
-    if (rebuilt && n >= 2) {
-        NSInteger other = (sel + 1) % n;
-        nb.selectedItem = nb.items[other];
-        nb.selectedItem = nb.items[sel];
-        [nb layoutIfNeeded];
-        ZPSignalLog([NSString stringWithFormat:
-            @"预热: 已触发重排预热 手段=选中循环+强制布局（%ld→%ld→%ld）",
-            (long)sel, (long)other, (long)sel]);
-    }
     objc_setAssociatedObject(bar, &kNavModelsKey, models,
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (!ZHNavSlotsIdentified(bar))
@@ -2919,8 +3040,93 @@ static void ZPSwapScheduleReconcile(UIView *bar) {
     });
 }
 
+// ---------- v5 自绘栏切页后对账 ----------
+// 判据与 v4.9 对账同构、主体换成自绘栏：我方路由发出切页后
+// +0.45s 一次性复查。背景同 v4.9 定因——Explore 的 hide 把
+// setHidden:YES 推迟到动画 completion 落地、落地时不复查账
+// 本，账本与实值脱钩后正规 show 会被 isTabBarShown 去重吞
+// 掉，栏账上应显、实值实藏；自绘胶囊的显隐跟随原栏实值，
+// 原栏脱钩实藏即胶囊跟着消失。动手条件全满足才走控制器自
+// 家漏斗补显（账本脱钩先修账本再 show）：自绘当班、胶囊在
+// 位、原栏实藏、切页后无模块门面藏调用、无 setHidden:NO 显
+// 写入、控制器漏斗可达、且 needHideTabBar: 对当前顶层 VC 的
+// 口径为「不该藏」。任一不满足只记日志、绝不插手；记录与计
+// 数与 v4.9 对账共用（ZPSwapReconRecord + kNavRecon* 键），
+// 诊断「对账」行合并判读。本节不直写胶囊——补显经漏斗落地
+// 后由 setHidden: 影子 + 布局对账同轮跟随。
+static void ZPSelfReconcileCheck(UIView *bar, NSTimeInterval routeAt) {
+    NSString *skip = nil;
+    id ctl = nil, top = nil;
+    if (!ZHGlassEnabled() || !ZHNavIsBuilt(bar))
+        skip = @"自绘栏未当班";
+    UIView *host = objc_getAssociatedObject(bar, &kNavHostKey);
+    if (!skip && (!host || !host.superview)) skip = @"自绘胶囊不在位";
+    if (!skip && !bar.hidden) skip = @"原栏已显（知乎已处理）";
+    if (!skip && gZP49FacadeHideAt > routeAt)
+        skip = @"切页后有模块门面藏调用（侧边栏等模块级藏栏，不动）";
+    if (!skip) {
+        NSNumber *showAt = objc_getAssociatedObject(bar, &kNavShowAtKey);
+        if (showAt && showAt.doubleValue > routeAt)
+            skip = @"切页后已有显写入（知乎已处理）";
+    }
+    if (!skip) {
+        ctl = ZHGetObj(bar, @"delegate");
+        if (!ctl || ![ctl respondsToSelector:@selector(needHideTabBar:)] ||
+            ![ctl respondsToSelector:@selector(showTabBar:animated:)] ||
+            ![ctl respondsToSelector:@selector(isTabBarShown)])
+            skip = @"控制器/漏斗取不到";
+    }
+    if (!skip) {
+        id tab = ZHGetObj(ctl, @"currentTab");
+        id nav = tab ? ZHGetObj(tab, @"navigationController") : nil;
+        if ([nav isKindOfClass:[UINavigationController class]])
+            top = [(UINavigationController *)nav topViewController];
+        if (!top && tab) top = ZHGetObj(tab, @"viewController");
+        if (!top) skip = @"当前顶层 VC 取不到";
+    }
+    BOOL needHide = NO;
+    if (!skip) {
+        // 类型编码按二进制核：needHideTabBar: B24@0:8@16
+        needHide = ((BOOL (*)(id, SEL, id))objc_msgSend)(ctl,
+                        @selector(needHideTabBar:), top);
+        if (needHide) skip = @"needHide=YES（知乎口径应藏）";
+    }
+    if (skip) { ZPSwapReconRecord(bar, skip, NO); return; }
+    // 类型编码按二进制核：isTabBarShown B16@0:8、
+    // setIsTabBarShown: v20@0:8B16、showTabBar:animated:
+    // v24@0:8B16B20（与 v4.9 对账同一漏斗、同一口径）。账本
+    // 已是 YES 而栏实藏 = 脱钩态：直接 show 会被账本去重当
+    // 场吞掉，必须先修账本再走漏斗。
+    BOOL ledger = ((BOOL (*)(id, SEL))objc_msgSend)(ctl,
+                        @selector(isTabBarShown));
+    if (ledger && [ctl respondsToSelector:@selector(setIsTabBarShown:)])
+        ((void (*)(id, SEL, BOOL))objc_msgSend)(ctl,
+            @selector(setIsTabBarShown:), NO);
+    ((void (*)(id, SEL, BOOL, BOOL))objc_msgSend)(ctl,
+        @selector(showTabBar:animated:), YES, YES);
+    ZPSwapReconRecord(bar, [NSString stringWithFormat:
+        @"showTabBar:YES（自绘对账 账本脱钩=%d 顶层=%@）", (int)ledger,
+        NSStringFromClass(object_getClass(top))], YES);
+}
+
+static void ZPSelfScheduleReconcile(UIView *bar) {
+    if (!bar || !ZHGlassEnabled()) return;
+    if (!ZHNavIsBuilt(bar)) return;
+    NSNumber *c = objc_getAssociatedObject(bar, &kNavReconSchedKey);
+    objc_setAssociatedObject(bar, &kNavReconSchedKey,
+                             @((c ? c.unsignedLongValue : 0) + 1),
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSTimeInterval routeAt = [[NSDate date] timeIntervalSinceReferenceDate];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                       (int64_t)(0.45 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        @try { ZPSelfReconcileCheck(bar, routeAt); }
+        @catch (__unused NSException *e) {}
+    });
+}
+
 static void ZPAppendSwapDiag(NSMutableString *s, UIView *bar) {
-    [s appendString:@"换装原生栏（v4.7 第1期·独立 UITabBar 正式换装）:\n"];
+    [s appendString:@"换装原生栏（v5 起停用：本版底栏 = 全自绘栏，本节仅存档停用态）:\n"];
     NSInteger st = ZPSwapState(bar);
     NSString *stName = st == ZPSwapLive ? @"当班" :
                        st == ZPSwapRolledBack ? @"已回滚（保险丝停用）" :
@@ -3007,31 +3213,15 @@ static void ZHApplyBar(UIView *bar) {
         [lp release];
     }
     if (ZHGlassEnabled()) {
-        if (ZPSwapDisabled(bar)) {
-            // v4.7 保险丝关态：换装停用、原栏在位当班——本分支
-            // 只做巡检收敛（原生栏/红点不得在场；原栏万一还被
-            // 摘着则放回），不施工。跳闸当轮的收敛已在
-            // ZPSwapTripFuse 内完成，此处是跨轮/跨启动的常态。
-            UITabBar *nb = objc_getAssociatedObject(bar, &kNavProbeKey);
-            if (nb && nb.superview) [nb removeFromSuperview];
-            ZPSwapRemoveDots(bar);
-            if (gDetachedBar == bar) ZHRestoreOriginalBar(bar);
-            return;
-        }
-        // v4.7 换装优先：当班则原生栏是唯一显示物——自建胶囊
-        // host 不得在场（未就绪期占位建过时清场）；未就绪（取
-        // 数未到）回落 v4.4 占位路径（摘栏+空槽胶囊+快重试），
-        // 数据齐后换装自动接管；保险丝本轮跳闸（已回滚）时收
-        // 敛已在跳闸内完成、本轮不再施工。
-        NSInteger res = ZPSwapSync(bar);
-        if (res == ZPResLive) {
-            UIView *host = objc_getAssociatedObject(bar, &kNavHostKey);
-            if (host && host.superview) [host removeFromSuperview];
-        } else if (res == ZPResNotReady) {
-            ZHNavDetachBar(bar);
-            ZHLayoutGlassNav(bar);
-            ZHNavKickRetry(bar); // 冷启直达（v3.1）：未建成则续排快重试，建成自动停
-        }
+        // v5：自绘栏当班——原生换装本版停用（ZPSwapSync 不再被
+        // 调用，代码保留备查、诊断注明停用）。每轮：原栏在树则
+        // 摘除作数据源 → 自绘落位（位置/层级/跟随/数据同步全
+        // 在 ZHLayoutGlassNav 内）→ 未建成或未识别则续排快重试
+        // （冷启直达 v3.1 口径）。
+        if (bar.superview) ZHNavDetachBar(bar);
+        ZHLayoutGlassNav(bar);
+        if (!ZHNavIsBuilt(bar) || !ZHNavSlotsIdentified(bar))
+            ZHNavKickRetry(bar);
     }
     else {
         // 玻璃关：原生栏与红点先撤、换装状态清零（重开时干净
@@ -3245,7 +3435,7 @@ static void ZPAppendNavDiag(NSMutableString *s, UIView *bar) {
     UISegmentedControl *seg = objc_getAssociatedObject(bar, &kNavSegKey);
     NSArray *btns = objc_getAssociatedObject(bar, &kNavBtnsKey);
     NSArray *models = objc_getAssociatedObject(bar, &kNavModelsKey);
-    [s appendString:@"玻璃导航（自建栏·玻璃面+透明分段控件借系统透镜·N 显示按钮）:\n"];
+    [s appendString:@"玻璃导航（v5 全自绘栏·玻璃面+透明分段控件借系统透镜·N 显示按钮）:\n"];
     if (!host || !glass) {
         [s appendString:@"  自建栏: 未创建（玻璃类不可用或窗口尚未就绪）\n"];
         return;
@@ -3288,6 +3478,33 @@ static void ZPAppendNavDiag(NSMutableString *s, UIView *bar) {
          host.hidden ? @"随原栏隐藏" : @"显示",
          (int)bar.hidden, (int)host.hidden,
          fsrc ?: @"-", fcnt ? (unsigned long)fcnt.unsignedLongValue : 0UL];
+    // v5 新增判读：胶囊底边距实测（窗口坐标换算，目标 21pt）/
+    // 图标绘制口径 / 提层次数与最近压住者 / 逐槽红点·角标状态。
+    {
+        CGRect hw = [host convertRect:host.bounds toView:nil];
+        NSString *margin = @"-";
+        if (host.window)
+            margin = [NSString stringWithFormat:@"%.0fpt",
+                host.window.bounds.size.height - (hw.origin.y + hw.size.height)];
+        NSNumber *frontC = objc_getAssociatedObject(bar, &kNavFrontCntKey);
+        NSString *frontLast = objc_getAssociatedObject(bar, &kNavFrontLastKey);
+        [s appendFormat:@"  胶囊（v5） 窗口frame=%@ 底边距=%@（目标 21pt） 提层次数=%lu 最近压住者=%@\n",
+             NSStringFromCGRect(hw), margin,
+             frontC ? (unsigned long)frontC.unsignedLongValue : 0UL,
+             frontLast ?: @"-"];
+        [s appendString:@"  图标绘制（v5） 墨迹长边=28.5pt 画布=36×36 墨心钉画布正中 渲染=AlwaysOriginal（零 tint） 头像=同链+圆形裁剪 红点/角标锚点=实测墨迹框\n"];
+        NSMutableArray *marks = [NSMutableArray array];
+        for (ZPNavButton *b in btns) {
+            if ([b zpBadgeShown])
+                [marks addObject:[NSString stringWithFormat:@"角标[%@]", [b zpBadgeText] ?: @""]];
+            else if ([b zpDotShown])
+                [marks addObject:@"红点"];
+            else
+                [marks addObject:@"无"];
+        }
+        [s appendFormat:@"  逐槽标记（v5） %@\n",
+             marks.count ? [marks componentsJoinedByString:@" / "] : @"-"];
+    }
     [s appendFormat:@"  effect通道计数 setEffect外部调用=%lu 最近传入=%@ zpUpdateMaterial安装=%lu\n",
          (unsigned long)gSetEffectExtCount, gSetEffectLastClass ?: @"-",
          (unsigned long)gZPInstallCount];
@@ -3657,7 +3874,7 @@ static void ZPSignalInitOnce(void) {
         NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
         fmt.dateFormat = @"yyyy-MM-dd HH:mm:ss";
         gSignalSessionMark = [[NSString alloc] initWithFormat:
-            @"===== zhplugin v4.17 进程启动 %@ pid=%d =====",
+            @"===== zhplugin v5 进程启动 %@ pid=%d =====",
             [fmt stringFromDate:[NSDate date]], (int)getpid()];
         [fmt release];
         dispatch_async(gSignalFileQueue, ^{ ZPSignalFileBoot(); });
