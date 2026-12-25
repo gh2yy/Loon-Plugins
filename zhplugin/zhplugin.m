@@ -730,6 +730,27 @@
 //     泡·胶囊各段/纯黑/设置）与 v4.14 逐字一致。回
 //     滚 = v4.14。
 //
+//   v4.16（2026-12-25，修复版：图标喂入尺寸按真机
+//     稳态对齐，消除冷启/点选跳变）：基线 v4.15（试
+//     验版）。真机证据（用户 v4.15 实测两张截图、主
+//     会话已量）：冷启动态四图标墨迹长边 ≈32pt（=
+//     v4.15 喂入的 36 画布/32 墨迹，系统按原尺寸渲
+//     染）；点一次 tab 后四图标等比缩小约 1.2 倍至
+//     ≈28.5pt、此后稳定，用户明确说变小后的大小
+//     「很合适」。【待验证推断】系统布局对无标题
+//     item 的图有约 32pt 的画布高上限，首次布局未
+//     生效、点选触发重排后钳制生效（36 画布被钳到
+//     32、墨迹随之 32→28.5）。修法只一处：
+//     ZPSwapNormImage 按稳态口径喂入——画布
+//     36→32×32pt、墨迹长边目标 32→28.5pt（墨心钉
+//     画布正中、墨迹恒在画布内、四边至少留
+//     1.75pt），第一帧即稳态尺寸、不再跳变。连通
+//     域量墨/居中/AlwaysOriginal/去文字/红点锚点
+//     与其余全部机器与 v4.15 逐字一致。待真机验：
+//     冷启动即 28.5 态、点选不再跳变、深浅两态与
+//     红点回归；钳制推断若被真机推翻（冷启又变
+//     样）再议。回滚 = v4.15（或 v4.14 定版）。
+//
 //// 纯黑背景口径（本轮静态定案，详见 PATCH_NOTES v3 段）：
 //   知乎颜色总发色点是 ZHThemeManage（ZHCoreTheme）：
 //     +colorWithName:ignoreNight: 先把名字经 performSelector 解析成 ZHColorModel 单例
@@ -2246,17 +2267,21 @@ static BOOL ZPImageInkRect(UIImage *img, CGRect *outInk) {
     return ok;
 }
 
-// 换装图标规格化（v4.15 改口径：去文字后图标撑最大）：
-// 输出画布 36×36pt。定标按墨迹：以 ZPImageInkRect 实
-// 测墨迹框为准，等比缩放使墨迹长边 = 32pt、墨心钉画
-// 布正中——墨迹恒落在画布内（32 < 36、四边至少留
-// 2pt；源图的透明边距可被画布裁掉、字形本体不裁）。
-// 墨迹量测失败（无 CGImage/全透明/墨迹过小）回落整图
-// 外接框作墨迹、同口径定标。两态图一律 AlwaysOriginal
-// 直用原图（v4.14 颜色口径：原版两态差异由图片本体携
-// 带、全模块不写 tint）；头像同链（按其墨迹定标 + 圆
-// 形裁剪，裁剪椭圆改按绘入矩形内切）。系统槽位对
-// 36pt 图的实际渲染尺寸无静态证据、待真机截图量。
+// 换装图标规格化（v4.15 起去文字后图标撑最大；v4.16
+// 按真机稳态改喂入口径）：输出画布 32×32pt。定标按
+// 墨迹：以 ZPImageInkRect 实测墨迹框为准，等比缩放
+// 使墨迹长边 = 28.5pt、墨心钉画布正中——墨迹恒落在
+// 画布内（28.5 < 32、四边至少留 1.75pt；源图的透明
+// 边距可被画布裁掉、字形本体不裁）。墨迹量测失败
+// （无 CGImage/全透明/墨迹过小）回落整图外接框作
+// 墨迹、同口径定标。两态图一律 AlwaysOriginal 直用
+// 原图（v4.14 颜色口径：原版两态差异由图片本体携
+// 带、全模块不写 tint）；头像同链（按其墨迹定标 +
+// 圆形裁剪，裁剪椭圆改按绘入矩形内切）。喂入尺寸
+// 的来历：v4.15 喂 36 画布/32 墨迹时真机冷启按原尺
+// 寸渲染、点一次 tab 后被系统钳制到墨迹 ≈28.5pt 的
+// 稳态（用户认可该尺寸），本版直接按稳态喂入消除
+// 跳变；钳制机制属推断、待真机验证。
 static UIImage *ZPSwapNormImage(UIImage *img, BOOL avatar) {
     if (!img) return nil;
     CGRect ink;
@@ -2265,13 +2290,13 @@ static UIImage *ZPSwapNormImage(UIImage *img, BOOL avatar) {
     CGFloat inkLong = MAX(ink.size.width, ink.size.height);
     if (inkLong <= 0) // 退化图（零尺寸）：原样改渲染模式返回，不进渲染器
         return [img imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
-    CGFloat s = 32.0 / inkLong;
+    CGFloat s = 28.5 / inkLong;
     CGSize ds = CGSizeMake(img.size.width * s, img.size.height * s);
-    CGFloat dx = 18.0 - (ink.origin.x + ink.size.width / 2) * s;
-    CGFloat dy = 18.0 - (ink.origin.y + ink.size.height / 2) * s;
+    CGFloat dx = 16.0 - (ink.origin.x + ink.size.width / 2) * s;
+    CGFloat dy = 16.0 - (ink.origin.y + ink.size.height / 2) * s;
     CGRect draw = CGRectMake(dx, dy, ds.width, ds.height);
     UIGraphicsImageRenderer *renderer =
-        [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(36, 36)];
+        [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(32, 32)];
     UIImage *out = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
         (void)ctx;
         if (avatar) [[UIBezierPath bezierPathWithOvalInRect:draw] addClip];
@@ -3599,7 +3624,7 @@ static void ZPSignalInitOnce(void) {
         NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
         fmt.dateFormat = @"yyyy-MM-dd HH:mm:ss";
         gSignalSessionMark = [[NSString alloc] initWithFormat:
-            @"===== zhplugin v4.15 进程启动 %@ pid=%d =====",
+            @"===== zhplugin v4.16 进程启动 %@ pid=%d =====",
             [fmt stringFromDate:[NSDate date]], (int)getpid()];
         [fmt release];
         dispatch_async(gSignalFileQueue, ^{ ZPSignalFileBoot(); });
