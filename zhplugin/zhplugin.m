@@ -730,26 +730,39 @@
 //     泡·胶囊各段/纯黑/设置）与 v4.14 逐字一致。回
 //     滚 = v4.14。
 //
-//   v4.16（2026-12-25，修复版：图标喂入尺寸按真机
-//     稳态对齐，消除冷启/点选跳变）：基线 v4.15（试
-//     验版）。真机证据（用户 v4.15 实测两张截图、主
-//     会话已量）：冷启动态四图标墨迹长边 ≈32pt（=
-//     v4.15 喂入的 36 画布/32 墨迹，系统按原尺寸渲
-//     染）；点一次 tab 后四图标等比缩小约 1.2 倍至
-//     ≈28.5pt、此后稳定，用户明确说变小后的大小
-//     「很合适」。【待验证推断】系统布局对无标题
-//     item 的图有约 32pt 的画布高上限，首次布局未
-//     生效、点选触发重排后钳制生效（36 画布被钳到
-//     32、墨迹随之 32→28.5）。修法只一处：
-//     ZPSwapNormImage 按稳态口径喂入——画布
-//     36→32×32pt、墨迹长边目标 32→28.5pt（墨心钉
-//     画布正中、墨迹恒在画布内、四边至少留
-//     1.75pt），第一帧即稳态尺寸、不再跳变。连通
-//     域量墨/居中/AlwaysOriginal/去文字/红点锚点
-//     与其余全部机器与 v4.15 逐字一致。待真机验：
-//     冷启动即 28.5 态、点选不再跳变、深浅两态与
-//     红点回归；钳制推断若被真机推翻（冷启又变
-//     样）再议。回滚 = v4.15（或 v4.14 定版）。
+//   v4.17（2026-12-25，修复版：原生栏重排预热，治冷
+//     启图标先大后小）：基线 v4.15（36 画布/32 墨迹，
+//     点选后稳态 28.5 为用户认可大小）。实测事实链：
+//     喂入墨迹 F → 冷启按 F 渲染、真人第一次点选触
+//     发重排后稳态 = F×0.89，此后恒定（v4.15
+//     32→28.5、v4.16 28.5→25.5，两组真机截图已
+//     量）——固定比例、非固定上限，改喂入尺寸追不平
+//     （v4.16 已证伪该路）；且 v4.15 诊断实录重排后
+//     _UITabButton 的 UIImageView 帧仍 36×36 不
+//     变，缩的是图内容本身的渲染比例。本版尺寸口径
+//     不动（仍 v4.15 的 36/32），只加一件：ZPSwap-
+//     SyncInner 每轮「刚重建 items」时（初装/同步重
+//     建/翻态重建全经同一 setItems 点），在同一轮内
+//     预热——程序化循环一次 selectedItem（邻格→回
+//     当前正确格）+ 对原生栏 layoutIfNeeded，把首点
+//     才来的那次重排提前到出生时触发，栏一出生即稳
+//     态；每次预热经 ZPSignalLog 落盘一行「预热: …」
+//     供导出核对。安全口径（静态已核）：编程式赋
+//     selectedItem 不回 delegate、不走路由漏斗、不
+//     排切页对账（本函数每轮同步本就编程式赋值、无
+//     回环）；全仓无 KVO 观察原生栏 selectedItem
+//     （grep 已核）；循环不改签名与 items 数，后续
+//     轮无重建即不再预热，无死循环；收尾下标 = 本
+//     轮刚同步好的 sel，与知乎当前 tab 一致。手段
+//     ②「items 数组原样重设」未采用：与刚执行完的
+//     setItems 同物重设至多重复一遍重建，真人首点
+//     与装栏的区别所在是选中变化与其后的布局冲刷，
+//     ③+①已覆盖。哪一味真正触发系统重缩静态不可
+//     判——待真机验：冷启第一眼即 28.5 稳态、首点
+//     不跳；导出诊断应见预热行已跑。其余（去文字/
+//     颜色/层级维护/对账/保险丝/落盘/红点/横幅·气
+//     泡·胶囊各段/纯黑/设置）与 v4.15 逐字一致。
+//     回滚 = v4.15（或 v4.14 定版）。
 //
 //// 纯黑背景口径（本轮静态定案，详见 PATCH_NOTES v3 段）：
 //   知乎颜色总发色点是 ZHThemeManage（ZHCoreTheme）：
@@ -2267,21 +2280,17 @@ static BOOL ZPImageInkRect(UIImage *img, CGRect *outInk) {
     return ok;
 }
 
-// 换装图标规格化（v4.15 起去文字后图标撑最大；v4.16
-// 按真机稳态改喂入口径）：输出画布 32×32pt。定标按
-// 墨迹：以 ZPImageInkRect 实测墨迹框为准，等比缩放
-// 使墨迹长边 = 28.5pt、墨心钉画布正中——墨迹恒落在
-// 画布内（28.5 < 32、四边至少留 1.75pt；源图的透明
-// 边距可被画布裁掉、字形本体不裁）。墨迹量测失败
-// （无 CGImage/全透明/墨迹过小）回落整图外接框作
-// 墨迹、同口径定标。两态图一律 AlwaysOriginal 直用
-// 原图（v4.14 颜色口径：原版两态差异由图片本体携
-// 带、全模块不写 tint）；头像同链（按其墨迹定标 +
-// 圆形裁剪，裁剪椭圆改按绘入矩形内切）。喂入尺寸
-// 的来历：v4.15 喂 36 画布/32 墨迹时真机冷启按原尺
-// 寸渲染、点一次 tab 后被系统钳制到墨迹 ≈28.5pt 的
-// 稳态（用户认可该尺寸），本版直接按稳态喂入消除
-// 跳变；钳制机制属推断、待真机验证。
+// 换装图标规格化（v4.15 改口径：去文字后图标撑最大）：
+// 输出画布 36×36pt。定标按墨迹：以 ZPImageInkRect 实
+// 测墨迹框为准，等比缩放使墨迹长边 = 32pt、墨心钉画
+// 布正中——墨迹恒落在画布内（32 < 36、四边至少留
+// 2pt；源图的透明边距可被画布裁掉、字形本体不裁）。
+// 墨迹量测失败（无 CGImage/全透明/墨迹过小）回落整图
+// 外接框作墨迹、同口径定标。两态图一律 AlwaysOriginal
+// 直用原图（v4.14 颜色口径：原版两态差异由图片本体携
+// 带、全模块不写 tint）；头像同链（按其墨迹定标 + 圆
+// 形裁剪，裁剪椭圆改按绘入矩形内切）。系统槽位对
+// 36pt 图的实际渲染尺寸无静态证据、待真机截图量。
 static UIImage *ZPSwapNormImage(UIImage *img, BOOL avatar) {
     if (!img) return nil;
     CGRect ink;
@@ -2290,13 +2299,13 @@ static UIImage *ZPSwapNormImage(UIImage *img, BOOL avatar) {
     CGFloat inkLong = MAX(ink.size.width, ink.size.height);
     if (inkLong <= 0) // 退化图（零尺寸）：原样改渲染模式返回，不进渲染器
         return [img imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
-    CGFloat s = 28.5 / inkLong;
+    CGFloat s = 32.0 / inkLong;
     CGSize ds = CGSizeMake(img.size.width * s, img.size.height * s);
-    CGFloat dx = 16.0 - (ink.origin.x + ink.size.width / 2) * s;
-    CGFloat dy = 16.0 - (ink.origin.y + ink.size.height / 2) * s;
+    CGFloat dx = 18.0 - (ink.origin.x + ink.size.width / 2) * s;
+    CGFloat dy = 18.0 - (ink.origin.y + ink.size.height / 2) * s;
     CGRect draw = CGRectMake(dx, dy, ds.width, ds.height);
     UIGraphicsImageRenderer *renderer =
-        [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(32, 32)];
+        [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(36, 36)];
     UIImage *out = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
         (void)ctx;
         if (avatar) [[UIBezierPath bezierPathWithOvalInRect:draw] addClip];
@@ -2609,6 +2618,7 @@ static NSInteger ZPSwapSyncInner(UIView *bar, NSArray *models) {
     // 一律直建在原生栏身上（虎扑 v0.9 教训：不靠任何控制器
     // 侧同步）。
     NSString *lastSig = objc_getAssociatedObject(bar, &kNavProbeSigKey);
+    BOOL rebuilt = NO; // v4.17：本轮是否刚重建 items（重排预热的触发判据）
     if (![sig isEqualToString:lastSig] || nb.items.count != (NSUInteger)n) {
         NSMutableArray *items = [NSMutableArray array];
         for (NSInteger i = 0; i < n; i++) {
@@ -2638,6 +2648,7 @@ static NSInteger ZPSwapSyncInner(UIView *bar, NSArray *models) {
         [ap release];
         objc_setAssociatedObject(bar, &kNavProbeSigKey, sig,
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        rebuilt = YES;
     }
     // 保险丝数据判据：整表重建后原生 items 数必须与 models
     // 一致（只认数据、不看 frame/形态）。
@@ -2688,6 +2699,28 @@ static NSInteger ZPSwapSyncInner(UIView *bar, NSArray *models) {
     if (nb.items.count == (NSUInteger)n &&
         nb.selectedItem != nb.items[sel])
         nb.selectedItem = nb.items[sel];
+    // v4.17 重排预热（治冷启图标先大、真人首点后等比缩
+    // 到 0.89 的跳变）：本轮刚重建 items 时，在同一轮内
+    // 把「首点才触发的那次重排」提前触发——程序化循环
+    // 一次 selectedItem（切到邻格再切回当前正确格 sel）
+    // + 对原生栏强制走一遍布局，使栏一出生即稳态。安
+    // 全口径（静态已核）：编程式赋 selectedItem 不回
+    // delegate（本函数每轮同步本就如此、无回环），不
+    // 走路由漏斗、不排切页对账；全仓无 KVO 观察原生栏
+    // 的 selectedItem/items；循环不改签名与 items 数，
+    // 后续轮次无重建即不再预热，无死循环；两次赋值同
+    // 在一轮内同步完成、中间无帧提交，收尾恒为 sel。
+    // 哪一味真正触发系统重缩静态不可判，待真机验（判
+    // 读：冷启首帧大小 + 本行落盘记录是否已跑）。
+    if (rebuilt && n >= 2) {
+        NSInteger other = (sel + 1) % n;
+        nb.selectedItem = nb.items[other];
+        nb.selectedItem = nb.items[sel];
+        [nb layoutIfNeeded];
+        ZPSignalLog([NSString stringWithFormat:
+            @"预热: 已触发重排预热 手段=选中循环+强制布局（%ld→%ld→%ld）",
+            (long)sel, (long)other, (long)sel]);
+    }
     objc_setAssociatedObject(bar, &kNavModelsKey, models,
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (!ZHNavSlotsIdentified(bar))
@@ -3624,7 +3657,7 @@ static void ZPSignalInitOnce(void) {
         NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
         fmt.dateFormat = @"yyyy-MM-dd HH:mm:ss";
         gSignalSessionMark = [[NSString alloc] initWithFormat:
-            @"===== zhplugin v4.16 进程启动 %@ pid=%d =====",
+            @"===== zhplugin v4.17 进程启动 %@ pid=%d =====",
             [fmt stringFromDate:[NSDate date]], (int)getpid()];
         [fmt release];
         dispatch_async(gSignalFileQueue, ^{ ZPSignalFileBoot(); });
