@@ -1,16 +1,19 @@
-// HPSelfDraw-v1.9.m — 喂数版（feed-only）：底层补丁路线的数据面（v125 戳版 + 主程序 4 字节 NOP 专用）
-// v1.9 增量（对 v1.4 的唯一改动，试验版：原生滚动最小化，见
-//   scrollhide-recon/RECON.md 与文内「滚动最小化」节）：在容器捕获口
-//   HSDEnsureContainer（每次填充尝试必经、即既有触发点）顺带守卫式设置
-//   容器 tabBarMinimizeBehavior = onScrollDown——纯运行时动态调用
-//   （NSSelectorFromString + objc_msgSend，本文件以 16.5 SDK 构建、无
-//   链接期符号）；枚举原始值按头文件惯例取 2（automatic=0 / never=1 /
-//   onScrollDown=2 / onScrollUp=3），写入后回读校验，回读不符即静默放弃
-//   并置回 automatic(0)，失败累计 3 次永久停试。已达标后每次调用只做
-//   一次回读比对（幂等、无写）。无新增调度点、无日志、无定时器；
-//   其余（喂数本体 / 自愈 / 启动序列 / 间距节 / 禁区口径）与 v1.4 逐字
-//   同口径。用户已接受「缩成小胶囊」形态；唯一待验证点为系统在虎扑
-//   首页多层嵌套里能否找到真滚动视图，只能真机定音。
+// HPSelfDraw-v1.8.m — 喂数版（feed-only）：底层补丁路线的数据面（v125 戳版 + 主程序 4 字节 NOP 专用）
+// v1.8 增量（对 v1.4 的唯一改动：信息流头像间距节换触发点，底栏喂数
+//   本体与 v1.4 逐字不变；本版按用户指定基于 v1.4 分叉，不含 v1.6 的
+//   标题门修复与 v1.7 的图标去底）：v1.3 起的间距修正只钩三个 item
+//   view 的 layoutSubviews，真机三版（v133/v134/v135 截图）gap 恒为
+//   2pt、从未生效。二进制复核（v1.8/AUDIT.md）：nameInfoView 的帧只在
+//   item view 的 initWithFrame: 构建序列里写；bindViewModel: 本体与
+//   layoutSubviews 本体都不写子视图帧，直接 setFrame: 写子视图帧也不
+//   触发父视图 layoutSubviews——单点钩 layoutSubviews 等不到帧就绪后
+//   的触发。v1.8 保留原修正逻辑与守卫（gap<4 且位移∈[4,6] 才钉到
+//   7pt、右缘不动），触发点改为四路：item view 的 bindViewModel: 与
+//   setCurrentVM: 之后、HCRecommendListUserNameView 的 setFrame: 本身
+//   （宿主须为三个 item 类之一）、HCUserAvatarViewView 的 setFrame:
+//   之后，外加原 layoutSubviews 钩子兜底。子视图两钩为类自身覆写
+//   （class_addMethod + 继承实现作 orig），不动 UIView 父类表；无日
+//   志、无定时器、无 UI 新增，纪律沿 v1.2/v1.4。
 // v1.4 增量（对 v1.3 的改动仅三处，均为「空栏」定案修复，底栏喂数本体与
 //   信息流间距节逐字不变）：EMPTYBAR-RECON 定案——v1.2 的有界启动序列
 //   约 4 秒自停，全新安装时底栏 config 走网络、无缓存，填充的 allReady
@@ -385,45 +388,6 @@ static void HSDInstallTrio(void) {
     }
 }
 
-#pragma mark - 滚动最小化（v1.9 新增，试验版；原生 tabBarMinimizeBehavior）
-// 机制（scrollhide-recon/RECON.md Q1/Q5 已验证）：iOS 26 的
-// UITabBarController.tabBarMinimizeBehavior = onScrollDown 时，上滑
-// （内容下滚）底栏缩成只剩当前 tab 的小玻璃胶囊、下滑展开。属性挂在
-// 控制器实例上：深浅/青少年重建只重建数据栏、控制器不换，设置不丢；
-// 本函数仍挂在每次填充尝试必经的 HSDEnsureContainer 上反复核对，属
-// 同一触发链的重贴（与标题色回读同理），不新增任何调度点。
-// 运行时动态设置：本文件以 iOS 16.5 SDK 构建、头文件无此符号，全程
-// NSSelectorFromString + objc_msgSend，不引用链接期符号；设备 iOS 27
-// 实现齐备，respondsToSelector 双守卫（setter/getter 缺一即静默返回）。
-// 枚举原始值【待验证】：按头文件惯例 automatic=0 / never=1 /
-// onScrollDown=2 / onScrollUp=3，本机 SDK 无头文件可核——故写入后必
-// 回读校验：回读 == 2 才算落定；回读不符即置回 automatic(0) 还原系
-// 统默认并计一次失败，失败累计 3 次永久停试（gMinimizeGaveUp），全程
-// 静默、不重试纠缠。已达标时每次调用只回读一次比对、无写（幂等）。
-// 本节不写任何栏视图状态：不动 frame/hidden/transform、不碰 items，
-// 最小化动画与滚动视图发现全部由系统负责（手动抢栏路线已失败，不试）。
-
-static int gMinimizeFails = 0;
-static BOOL gMinimizeGaveUp = NO;
-
-static void HSDApplyMinimizeBehavior(void) {
-    if (gMinimizeGaveUp || !gContainer) return;
-    SEL setSel = NSSelectorFromString(@"setTabBarMinimizeBehavior:");
-    SEL getSel = NSSelectorFromString(@"tabBarMinimizeBehavior");
-    if (![gContainer respondsToSelector:setSel]) return;
-    if (![gContainer respondsToSelector:getSel]) return;
-    const NSInteger kAutomatic = 0;
-    const NSInteger kOnScrollDown = 2; // 惯例值，落定以回读为准（见节头）
-    NSInteger cur = ((NSInteger (*)(id, SEL))objc_msgSend)(gContainer, getSel);
-    if (cur == kOnScrollDown) return; // 已达标：幂等，无写
-    ((void (*)(id, SEL, NSInteger))objc_msgSend)(gContainer, setSel, kOnScrollDown);
-    NSInteger back = ((NSInteger (*)(id, SEL))objc_msgSend)(gContainer, getSel);
-    if (back == kOnScrollDown) return; // 写入 + 回读校验通过
-    // 回读不符：静默放弃，置回 automatic 还原系统默认；累计 3 次永久停试。
-    ((void (*)(id, SEL, NSInteger))objc_msgSend)(gContainer, setSel, kAutomatic);
-    if (++gMinimizeFails >= 3) gMinimizeGaveUp = YES;
-}
-
 #pragma mark - 容器定位（从窗口根 VC 递归找，沿 v0.9）
 
 static UIViewController *HSDFindContainerIn(UIViewController *vc, int depth) {
@@ -452,14 +416,10 @@ static UIViewController *HSDFindContainer(void) {
 // 容器定位的事件化入口（v1.1 由轮询负责，v1.2 改由启动序列与每次填充
 // 尝试按需调用）：已找到直接返回；未找到才走一遍窗口树，找到即 retain。
 static BOOL HSDEnsureContainer(void) {
-    if (gContainer) {
-        HSDApplyMinimizeBehavior(); // v1.9：既有触发点上顺带核对最小化设置（幂等）
-        return YES;
-    }
+    if (gContainer) return YES;
     UIViewController *found = HSDFindContainer();
     if (!found) return NO;
     gContainer = (UITabBarController *)[found retain];
-    HSDApplyMinimizeBehavior(); // v1.9：容器刚捕获即首设
     return YES;
 }
 
@@ -804,42 +764,77 @@ static void HSDStartLaunchSequence(void) {
     HSDLaunchStep();
 }
 
-#pragma mark - 信息流头像间距修正（v1.3 新增；与底栏喂数完全独立）
+#pragma mark - 信息流头像间距修正（v1.3 新增；v1.8 改为多点钉帧；与底栏喂数完全独立）
 // RECON 定案（~/workspace/hupu-feed-spacing/RECON.md）：信息流作者行是
 // 纯 frame 布局——nameInfoView 的 x 由 suit VM 帧数据决定，现行设计值
-// gap = 2pt（16 边距 + 32 头像 + 2），详情页同结构为 7pt。本节在三个
-// 信息流 item view 的 layoutSubviews 末尾把 gap 钉到 7pt：
+// gap = 2pt（16 边距 + 32 头像 + 2），详情页同结构为 7pt。本节把三个
+// 信息流 item view 的 gap 钉到 7pt：
 //   nameInfoView.x := userAvatarView.maxX + 7，宽度同量收窄，右缘不动。
 // 类与属性（二进制 __objc_classlist 逐项核对，v1.3 构建时复核）：
 //   HCRecommendListThreadItemView / HCRecommendListGameItemView /
 //   HCRecommendListLiveItemView 三者都有同名同型的
 //   userAvatarView : HCUserAvatarViewView 与
 //   nameInfoView : HCRecommendListUserNameView（属性 + 同名 ivar 并存）。
-//   差异只在 layoutSubviews：Thread 自有定义 → 走换 IMP；Game/Live 未
-//   覆写 → 给类自身 class_addMethod 加一层（IMP 内先转调继承来的实现，
-//   等价 super 调用），绝不动父类方法表。
 // 子视图解析：属性 getter 优先，同名 ivar 兜底（object_getIvar）。
 // 守卫（任一不过即静默 no-op，帧原样）：
 //   - 两子视图须同为 UIView、同属一个父视图、均未 hidden、帧尺寸为正；
 //   - 仅当当前 gap < 4pt 且所需位移 delta = 7 - gap ∈ [4,6]pt 才动手
-//     （现行 gap = 2 → delta = +5）。修好后 gap = 7 ≥ 4，重复 layout
-//     天然幂等；上游将来把 gap 改到 ≥4 本钩子自动失效；gap ≤ 1 或 ≥ 4
+//     （现行 gap = 2 → delta = +5）。修好后 gap = 7 ≥ 4，重复触发
+//     天然幂等；上游将来把 gap 改到 ≥4 本节自动失效；gap ≤ 1 或 ≥ 4
 //     的异常帧（重用中途态）一律不碰。
-// layoutSubviews 是高频路径：全程 @try/@catch，异常只许静默返回，
-// 绝不让帧写一半。本节无日志、无定时器、无 UI 新增（沿 v1.2 纪律）。
+// 帧写全程一帧整写（先算完再赋值），不存在半写状态。
+//
+// v1.8 改动（v1.3/v1.4 的 layoutSubviews 单点钩子在真机上无可见效果，
+// 2026-12-25 二进制复核定案，见 v1.8/AUDIT.md）：
+//   - nameInfoView 的帧只在 item view 的 initWithFrame: 构建序列里写
+//     （该函数体内有成串 setFrame: 调用）；item view 的 bindViewModel:
+//     本体与 layoutSubviews 本体都不写子视图帧（layoutSubviews 只同步
+//     背景渐变层的帧）。v1.3 的假设「layoutSubviews 在每次帧赋值后都
+//     运行」对直接 setFrame: 写子视图帧不成立——写子视图帧既不触发
+//     父视图 layoutSubviews，item view 自身 bounds 不变时也没有新的
+//     layout 遍；钩子即使命中也是在帧就绪之前，于是调整永不生效。
+//   - v1.8 改为多点钉帧（修正逻辑与守卫与 v1.3 逐字同口径，只换触发点）：
+//     ① item view（×3）的 bindViewModel: 与 setCurrentVM: 之后——数据
+//        绑定是创建之后最晚的数据面传递，届时双帧已定；
+//     ② HCRecommendListUserNameView 的 setFrame: 本身——谁写、什么时候
+//        写都当场钉（父视图须为三个 item 类之一才动手，否则原样放行，
+//        详情页等其他宿主不受影响）；
+//     ③ HCUserAvatarViewView 的 setFrame: 之后——创建序列里两个子视图
+//        谁后落帧，都会触发对兄弟视图的钉帧，覆盖写序不确定性；
+//     ④ item view（×3）的 layoutSubviews 之后（v1.3 原钩子保留作兜底）。
+//   - ②③ 是给子视图类自身加覆写（class_addMethod + 继承来的 UIView
+//     实现作 orig），只作用于这两个类的实例，绝不动 UIView 父类表；
+//     钉帧时 adjust 会再写一次 nameInfoView.frame，递归进入 ② 时 gap
+//     已 = 7 被守卫拒绝，深度 ≤ 2。
+// 本节无日志、无定时器、无 UI 新增，全程 @try/@catch 静默兜底。
 
 #define HSD_FEEDGAP_TARGET 7.0
 #define HSD_FEEDGAP_MAXCLASSES 3
 
 static Class gFeedGapCls[HSD_FEEDGAP_MAXCLASSES];
-static IMP gFeedGapOrig[HSD_FEEDGAP_MAXCLASSES];
+static IMP gFeedGapLayoutOrig[HSD_FEEDGAP_MAXCLASSES];
+static IMP gFeedGapBindOrig[HSD_FEEDGAP_MAXCLASSES];
+static IMP gFeedGapVMOrig[HSD_FEEDGAP_MAXCLASSES];
 static int gFeedGapCount = 0;
 
-static IMP HSDFeedGapOrigFor(id self) {
+static IMP gFeedGapNameSetFrameOrig = NULL;
+static IMP gFeedGapAvatarSetFrameOrig = NULL;
+static BOOL gFeedGapNameHooked = NO;
+static BOOL gFeedGapAvatarHooked = NO;
+
+static int HSDFeedGapSlotFor(id self) {
     Class c = object_getClass(self);
-    for (int i = 0; i < gFeedGapCount; i++) if (gFeedGapCls[i] == c) return gFeedGapOrig[i];
-    for (int i = 0; i < gFeedGapCount; i++) if (gFeedGapCls[i] && [self isKindOfClass:gFeedGapCls[i]]) return gFeedGapOrig[i];
-    return NULL;
+    for (int i = 0; i < gFeedGapCount; i++) if (gFeedGapCls[i] == c) return i;
+    for (int i = 0; i < gFeedGapCount; i++) if (gFeedGapCls[i] && [self isKindOfClass:gFeedGapCls[i]]) return i;
+    return -1;
+}
+
+static BOOL HSDFeedGapIsItemView(id obj) {
+    if (!obj) return NO;
+    Class c = object_getClass(obj);
+    for (int i = 0; i < gFeedGapCount; i++) if (gFeedGapCls[i] == c) return YES;
+    for (int i = 0; i < gFeedGapCount; i++) if (gFeedGapCls[i] && [obj isKindOfClass:gFeedGapCls[i]]) return YES;
+    return NO;
 }
 
 // 属性 getter 优先、同名 ivar 兜底；任一路径异常/缺失返回 nil。
@@ -876,30 +871,96 @@ static void HSDFeedGapAdjust(id self) {
 }
 
 static void HSD_FeedGap_LayoutSubviews(id self, SEL _cmd) {
-    IMP orig = HSDFeedGapOrigFor(self);
+    int slot = HSDFeedGapSlotFor(self);
+    IMP orig = (slot >= 0) ? gFeedGapLayoutOrig[slot] : NULL;
     if (orig) ((void (*)(id, SEL))orig)(self, _cmd);
     HSDFeedGapAdjust(self);
+}
+
+static void HSD_FeedGap_BindViewModel(id self, SEL _cmd, id vm) {
+    int slot = HSDFeedGapSlotFor(self);
+    IMP orig = (slot >= 0) ? gFeedGapBindOrig[slot] : NULL;
+    if (orig) ((void (*)(id, SEL, id))orig)(self, _cmd, vm);
+    HSDFeedGapAdjust(self);
+}
+
+static void HSD_FeedGap_SetCurrentVM(id self, SEL _cmd, id vm) {
+    int slot = HSDFeedGapSlotFor(self);
+    IMP orig = (slot >= 0) ? gFeedGapVMOrig[slot] : NULL;
+    if (orig) ((void (*)(id, SEL, id))orig)(self, _cmd, vm);
+    HSDFeedGapAdjust(self);
+}
+
+// 子视图 setFrame: 钉帧：orig 落帧后，若宿主是三个 item view 之一，
+// 立刻在宿主上跑一次 adjust。宿主不符（详情页/评论区等其他用法）
+// 第一步即返回，除 orig 调用外零副作用。
+static void HSD_FeedGap_NameSetFrame(id self, SEL _cmd, CGRect frame) {
+    if (gFeedGapNameSetFrameOrig) ((void (*)(id, SEL, CGRect))gFeedGapNameSetFrameOrig)(self, _cmd, frame);
+    @try {
+        UIView *host = [(UIView *)self superview];
+        if (host && HSDFeedGapIsItemView(host)) HSDFeedGapAdjust(host);
+    } @catch (NSException *e) { (void)e; }
+}
+
+static void HSD_FeedGap_AvatarSetFrame(id self, SEL _cmd, CGRect frame) {
+    if (gFeedGapAvatarSetFrameOrig) ((void (*)(id, SEL, CGRect))gFeedGapAvatarSetFrameOrig)(self, _cmd, frame);
+    @try {
+        UIView *host = [(UIView *)self superview];
+        if (host && HSDFeedGapIsItemView(host)) HSDFeedGapAdjust(host);
+    } @catch (NSException *e) { (void)e; }
+}
+
+// 给未覆写 setFrame: 的子视图类加一层覆写：orig = 继承来的实现，
+// 类型编码从运行时方法表原样取。类自有 setFrame: 时改走换 IMP。
+static void HSDInstallFeedGapSetFrameHook(Class cls, IMP newImp, IMP *origOut, BOOL *doneFlag) {
+    if (!cls || *doneFlag) return;
+    SEL sel = @selector(setFrame:);
+    IMP orig = NULL;
+    if (HSDDirectMethod(cls, sel)) {
+        orig = HSDSwap(cls, sel, newImp, 4, "feedgap-setframe");
+        if (!orig) return;
+    } else {
+        orig = class_getMethodImplementation(cls, sel);
+        if (!orig) return;
+        Method m = class_getInstanceMethod(cls, sel);
+        const char *types = m ? method_getTypeEncoding(m) : NULL;
+        if (!types) types = "v32@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16";
+        if (!class_addMethod(cls, sel, newImp, types)) return;
+    }
+    *origOut = orig;
+    *doneFlag = YES;
 }
 
 static void HSDInstallFeedGapForClass(Class cls) {
     if (!cls) return;
     for (int i = 0; i < gFeedGapCount; i++) if (gFeedGapCls[i] == cls) return; // 幂等：已装
     if (gFeedGapCount >= HSD_FEEDGAP_MAXCLASSES) return;
-    SEL sel = @selector(layoutSubviews);
-    IMP orig = NULL;
-    if (HSDDirectMethod(cls, sel)) {
+    int slot = gFeedGapCount;
+    // 1) layoutSubviews（v1.3 原钩子，保留作兜底）
+    SEL lsSel = @selector(layoutSubviews);
+    IMP lOrig = NULL;
+    if (HSDDirectMethod(cls, lsSel)) {
         // 类自有 layoutSubviews（如 Thread）：换 IMP，orig 即其原实现。
-        orig = HSDSwap(cls, sel, (IMP)HSD_FeedGap_LayoutSubviews, 2, "feedgap");
-        if (!orig) return;
+        lOrig = HSDSwap(cls, lsSel, (IMP)HSD_FeedGap_LayoutSubviews, 2, "feedgap");
+        if (!lOrig) return;
     } else {
         // 类未覆写（如 Game/Live）：先取继承来的实现，再给类自身加一层
         // 覆写（IMP 内转调该实现，等价 super）。父类方法表不动。
-        orig = class_getMethodImplementation(cls, sel);
-        if (!orig) return;
-        if (!class_addMethod(cls, sel, (IMP)HSD_FeedGap_LayoutSubviews, "v@:")) return;
+        lOrig = class_getMethodImplementation(cls, lsSel);
+        if (!lOrig) return;
+        if (!class_addMethod(cls, lsSel, (IMP)HSD_FeedGap_LayoutSubviews, "v@:")) return;
     }
-    gFeedGapCls[gFeedGapCount] = cls;
-    gFeedGapOrig[gFeedGapCount] = orig;
+    // 2) bindViewModel: / setCurrentVM:（三类均自有定义，只走换 IMP；
+    //    非自有则跳过该钩子，绝不误改父类方法表）
+    IMP bOrig = NULL, vOrig = NULL;
+    SEL bSel = NSSelectorFromString(@"bindViewModel:");
+    if (HSDDirectMethod(cls, bSel)) bOrig = HSDSwap(cls, bSel, (IMP)HSD_FeedGap_BindViewModel, 3, "feedgap-bind");
+    SEL vSel = @selector(setCurrentVM:);
+    if (HSDDirectMethod(cls, vSel)) vOrig = HSDSwap(cls, vSel, (IMP)HSD_FeedGap_SetCurrentVM, 3, "feedgap-vm");
+    gFeedGapCls[slot] = cls;
+    gFeedGapLayoutOrig[slot] = lOrig;
+    gFeedGapBindOrig[slot] = bOrig;
+    gFeedGapVMOrig[slot] = vOrig;
     gFeedGapCount++;
 }
 
@@ -907,6 +968,11 @@ static void HSDInstallFeedGap(void) {
     HSDInstallFeedGapForClass(HPFindClass(@"_TtC13HCBBSBusiness29HCRecommendListThreadItemView", @"HCRecommendListThreadItemView", @[@"ViewModel", @"Presenter"]));
     HSDInstallFeedGapForClass(HPFindClass(@"_TtC13HCBBSBusiness27HCRecommendListGameItemView", @"HCRecommendListGameItemView", @[@"ViewModel", @"Presenter"]));
     HSDInstallFeedGapForClass(HPFindClass(@"_TtC13HCBBSBusiness27HCRecommendListLiveItemView", @"HCRecommendListLiveItemView", @[@"ViewModel", @"Presenter"]));
+    // 子视图 setFrame: 钉帧（须在 item 类登记之后：宿主判据读 gFeedGapCls）
+    HSDInstallFeedGapSetFrameHook(HPFindClass(@"_TtC13HCBBSBusiness27HCRecommendListUserNameView", @"HCRecommendListUserNameView", @[@"ViewModel"]),
+                                  (IMP)HSD_FeedGap_NameSetFrame, &gFeedGapNameSetFrameOrig, &gFeedGapNameHooked);
+    HSDInstallFeedGapSetFrameHook(HPFindClass(@"_TtC15HCBusinessViews20HCUserAvatarViewView", @"HCUserAvatarViewView", @[@"ViewModel"]),
+                                  (IMP)HSD_FeedGap_AvatarSetFrame, &gFeedGapAvatarSetFrameOrig, &gFeedGapAvatarHooked);
 }
 
 #pragma mark - 安装
@@ -920,7 +986,7 @@ static void HSDInstall(void) {
     if (!gContainerCls) gContainerCls = HPFindClass(@"HPContainerTabBarViewController", @"HPContainerTabBarViewController", @[]);
     if (gContainerCls) HSDInstallTrio();
     if (gSwiftBarCls) HSDInstallUpdateHook();
-    HSDInstallFeedGap(); // v1.3：信息流头像间距修正（独立一节，幂等）
+    HSDInstallFeedGap(); // v1.3 新增 / v1.8 多点钉帧：信息流头像间距修正（独立一节，幂等）
     if (!gInstalled && gSwiftBarCls && gContainerCls) gInstalled = YES;
 }
 
