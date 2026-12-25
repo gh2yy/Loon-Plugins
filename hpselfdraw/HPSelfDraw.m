@@ -1,4 +1,13 @@
-// HPSelfDraw-v1.2.m — 喂数版（feed-only）：底层补丁路线的数据面（v125 戳版 + 主程序 4 字节 NOP 专用）
+// HPSelfDraw-v1.3.m — 喂数版（feed-only）：底层补丁路线的数据面（v125 戳版 + 主程序 4 字节 NOP 专用）
+// v1.3 增量（对 v1.2 的唯一改动：新增信息流头像间距修正，见文末
+//   「信息流头像间距修正」节）：实测信息流作者行头像右缘→文字列的横向
+//   间距只有 ≈2pt（设计值），详情页为 7pt，用户要求对齐。做法：swizzle
+//   三个信息流 item view 的 layoutSubviews，原实现跑完后把 nameInfoView
+//   的 x 钉到 userAvatarView.maxX + 7、宽度同量收窄（右缘不动）。带守卫：
+//   仅当当前 gap < 4pt 且所需位移 ∈ [4,6]pt 时才动手（现行 gap=2 → 位移
+//   +5），重复布局天然幂等、上游若修好自动失效。底栏喂数逻辑与 v1.2
+//   逐字同口径，本节纯增量、互不相干；无日志、无定时器、无 UI 新增，
+//   全程 @try/@catch 静默兜底。
 // v1.2 增量（对 v1.1 的唯一改动：去诊断化，用户定案日常版不留常驻诊断）：
 //   ① 删除悬浮导出按钮与全部导出/剪贴板代码；
 //   ② 删除全部日志设施——无日志文件写入（本文件无任何文件 I/O）、无内存
@@ -688,6 +697,111 @@ static void HSDStartLaunchSequence(void) {
     HSDLaunchStep();
 }
 
+#pragma mark - 信息流头像间距修正（v1.3 新增；与底栏喂数完全独立）
+// RECON 定案（~/workspace/hupu-feed-spacing/RECON.md）：信息流作者行是
+// 纯 frame 布局——nameInfoView 的 x 由 suit VM 帧数据决定，现行设计值
+// gap = 2pt（16 边距 + 32 头像 + 2），详情页同结构为 7pt。本节在三个
+// 信息流 item view 的 layoutSubviews 末尾把 gap 钉到 7pt：
+//   nameInfoView.x := userAvatarView.maxX + 7，宽度同量收窄，右缘不动。
+// 类与属性（二进制 __objc_classlist 逐项核对，v1.3 构建时复核）：
+//   HCRecommendListThreadItemView / HCRecommendListGameItemView /
+//   HCRecommendListLiveItemView 三者都有同名同型的
+//   userAvatarView : HCUserAvatarViewView 与
+//   nameInfoView : HCRecommendListUserNameView（属性 + 同名 ivar 并存）。
+//   差异只在 layoutSubviews：Thread 自有定义 → 走换 IMP；Game/Live 未
+//   覆写 → 给类自身 class_addMethod 加一层（IMP 内先转调继承来的实现，
+//   等价 super 调用），绝不动父类方法表。
+// 子视图解析：属性 getter 优先，同名 ivar 兜底（object_getIvar）。
+// 守卫（任一不过即静默 no-op，帧原样）：
+//   - 两子视图须同为 UIView、同属一个父视图、均未 hidden、帧尺寸为正；
+//   - 仅当当前 gap < 4pt 且所需位移 delta = 7 - gap ∈ [4,6]pt 才动手
+//     （现行 gap = 2 → delta = +5）。修好后 gap = 7 ≥ 4，重复 layout
+//     天然幂等；上游将来把 gap 改到 ≥4 本钩子自动失效；gap ≤ 1 或 ≥ 4
+//     的异常帧（重用中途态）一律不碰。
+// layoutSubviews 是高频路径：全程 @try/@catch，异常只许静默返回，
+// 绝不让帧写一半。本节无日志、无定时器、无 UI 新增（沿 v1.2 纪律）。
+
+#define HSD_FEEDGAP_TARGET 7.0
+#define HSD_FEEDGAP_MAXCLASSES 3
+
+static Class gFeedGapCls[HSD_FEEDGAP_MAXCLASSES];
+static IMP gFeedGapOrig[HSD_FEEDGAP_MAXCLASSES];
+static int gFeedGapCount = 0;
+
+static IMP HSDFeedGapOrigFor(id self) {
+    Class c = object_getClass(self);
+    for (int i = 0; i < gFeedGapCount; i++) if (gFeedGapCls[i] == c) return gFeedGapOrig[i];
+    for (int i = 0; i < gFeedGapCount; i++) if (gFeedGapCls[i] && [self isKindOfClass:gFeedGapCls[i]]) return gFeedGapOrig[i];
+    return NULL;
+}
+
+// 属性 getter 优先、同名 ivar 兜底；任一路径异常/缺失返回 nil。
+static id HSDFeedGapSubview(id obj, NSString *name) {
+    id v = HPGetObj(obj, name);
+    if (v) return v;
+    if (!obj) return nil;
+    Ivar iv = class_getInstanceVariable(object_getClass(obj), [name UTF8String]);
+    if (!iv) return nil;
+    return object_getIvar(obj, iv);
+}
+
+static void HSDFeedGapAdjust(id self) {
+    @try {
+        UIView *avatar = (UIView *)HSDFeedGapSubview(self, @"userAvatarView");
+        UIView *nameInfo = (UIView *)HSDFeedGapSubview(self, @"nameInfoView");
+        if (!avatar || !nameInfo) return;
+        if (![avatar isKindOfClass:[UIView class]] || ![nameInfo isKindOfClass:[UIView class]]) return;
+        if (avatar.isHidden || nameInfo.isHidden) return;
+        if (!avatar.superview || avatar.superview != nameInfo.superview) return;
+        CGRect af = avatar.frame;
+        CGRect nf = nameInfo.frame;
+        if (af.size.width <= 0 || nf.size.width <= 0 || nf.size.height <= 0) return;
+        CGFloat gap = nf.origin.x - CGRectGetMaxX(af);
+        CGFloat delta = HSD_FEEDGAP_TARGET - gap;
+        if (!(gap < 4.0 && delta >= 4.0 && delta <= 6.0)) return; // 幂等 + 只认 ≈+5 的预期位移
+        nf.origin.x = CGRectGetMaxX(af) + HSD_FEEDGAP_TARGET;
+        nf.size.width -= delta; // 右缘保持不变
+        if (nf.size.width <= 0) return;
+        nameInfo.frame = nf;
+    } @catch (NSException *e) {
+        (void)e; // 静默：帧未写或已整帧写完，不存在半写状态
+    }
+}
+
+static void HSD_FeedGap_LayoutSubviews(id self, SEL _cmd) {
+    IMP orig = HSDFeedGapOrigFor(self);
+    if (orig) ((void (*)(id, SEL))orig)(self, _cmd);
+    HSDFeedGapAdjust(self);
+}
+
+static void HSDInstallFeedGapForClass(Class cls) {
+    if (!cls) return;
+    for (int i = 0; i < gFeedGapCount; i++) if (gFeedGapCls[i] == cls) return; // 幂等：已装
+    if (gFeedGapCount >= HSD_FEEDGAP_MAXCLASSES) return;
+    SEL sel = @selector(layoutSubviews);
+    IMP orig = NULL;
+    if (HSDDirectMethod(cls, sel)) {
+        // 类自有 layoutSubviews（如 Thread）：换 IMP，orig 即其原实现。
+        orig = HSDSwap(cls, sel, (IMP)HSD_FeedGap_LayoutSubviews, 2, "feedgap");
+        if (!orig) return;
+    } else {
+        // 类未覆写（如 Game/Live）：先取继承来的实现，再给类自身加一层
+        // 覆写（IMP 内转调该实现，等价 super）。父类方法表不动。
+        orig = class_getMethodImplementation(cls, sel);
+        if (!orig) return;
+        if (!class_addMethod(cls, sel, (IMP)HSD_FeedGap_LayoutSubviews, "v@:")) return;
+    }
+    gFeedGapCls[gFeedGapCount] = cls;
+    gFeedGapOrig[gFeedGapCount] = orig;
+    gFeedGapCount++;
+}
+
+static void HSDInstallFeedGap(void) {
+    HSDInstallFeedGapForClass(HPFindClass(@"_TtC13HCBBSBusiness29HCRecommendListThreadItemView", @"HCRecommendListThreadItemView", @[@"ViewModel", @"Presenter"]));
+    HSDInstallFeedGapForClass(HPFindClass(@"_TtC13HCBBSBusiness27HCRecommendListGameItemView", @"HCRecommendListGameItemView", @[@"ViewModel", @"Presenter"]));
+    HSDInstallFeedGapForClass(HPFindClass(@"_TtC13HCBBSBusiness27HCRecommendListLiveItemView", @"HCRecommendListLiveItemView", @[@"ViewModel", @"Presenter"]));
+}
+
 #pragma mark - 安装
 
 static BOOL gInstalled = NO;
@@ -699,6 +813,7 @@ static void HSDInstall(void) {
     if (!gContainerCls) gContainerCls = HPFindClass(@"HPContainerTabBarViewController", @"HPContainerTabBarViewController", @[]);
     if (gContainerCls) HSDInstallTrio();
     if (gSwiftBarCls) HSDInstallUpdateHook();
+    HSDInstallFeedGap(); // v1.3：信息流头像间距修正（独立一节，幂等）
     if (!gInstalled && gSwiftBarCls && gContainerCls) gInstalled = YES;
 }
 
