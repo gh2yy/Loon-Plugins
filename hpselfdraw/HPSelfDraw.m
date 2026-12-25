@@ -1,4 +1,18 @@
-// HPSelfDraw-v1.3.m — 喂数版（feed-only）：底层补丁路线的数据面（v125 戳版 + 主程序 4 字节 NOP 专用）
+// HPSelfDraw-v1.4.m — 喂数版（feed-only）：底层补丁路线的数据面（v125 戳版 + 主程序 4 字节 NOP 专用）
+// v1.4 增量（对 v1.3 的改动仅三处，均为「空栏」定案修复，底栏喂数本体与
+//   信息流间距节逐字不变）：EMPTYBAR-RECON 定案——v1.2 的有界启动序列
+//   约 4 秒自停，全新安装时底栏 config 走网络、无缓存，填充的 allReady
+//   门（每个按钮须有标题+普通图）成熟晚于窗口关闭；填充各门全是裸
+//   return、无一再调度，于是整场空栏。v1.1 的常驻轮询恰有约 30 秒视界
+//   把这个时序吸收了。修复：① 启动序列视界放宽到约 30 秒（0.25s 一拍，
+//   步数 ≤120 与 elapsed ≤30s 双上限）且首次填充成功（gLastFillSig 置
+//   位）即提前终止——以有界链复刻 v1.1 的已验证视界，不恢复常驻轮询；
+//   ② 自愈再试：任一填充尝试跑完后，若尚未有成功填充、数据栏已捕获、
+//   守卫未锁存，则排一发 +0.5s 再试，全程 ≤8 次、在途去重、成功即停
+//   （见 HSDMaybeHeal）；③ 卫生：HSDInstallUpdateHook 的
+//   gUpdateHookInstalled 锁存改为签名校验与换 IMP 都成功后才置位，
+//   瞬时失败可被后续 HSDInstall 重试。v1.2 禁区全保留：无日志、无文件
+//   I/O、无剪贴板、无悬浮按钮、无常驻定时器。
 // v1.3 增量（对 v1.2 的唯一改动：新增信息流头像间距修正，见文末
 //   「信息流头像间距修正」节）：实测信息流作者行头像右缘→文字列的横向
 //   间距只有 ≈2pt（设计值），详情页为 7pt，用户要求对齐。做法：swizzle
@@ -188,6 +202,7 @@ static int gColorGen = 0;
 static void HSDNoteDataBar(id bar, const char *src); // 前置声明：三件套捕获口共用
 static void HSDScheduleFill(void);                   // 前置声明
 static void HSDInstall(void);                        // 前置声明：启动序列共用
+static void HSDAttemptFill(const char *via);         // 前置声明：v1.4 自愈再试共用
 
 #pragma mark - 容器 hp_tabbar:* 三件套（沿 v0.9，签名运行时定型，通用 IMP 转调）
 // 只原样转调 orig（v1.1 的日志已删）。VO/VOI 形态的参数即自建栏实例
@@ -602,6 +617,34 @@ static void HSDAttemptFillBody(const char *via) {
     });
 }
 
+#pragma mark - 自愈再试（v1.4 新增）
+// 任一填充尝试（钩子去抖 / 启动序列 / 自愈自身）跑完后，若仍未有一次
+// 成功填充（gLastFillSig 未置位）、数据栏已捕获、且 PATCH ABSENT 守卫
+// 未锁存，则排一发 +0.5s 的再试——补上 EMPTYBAR-RECON 指出的「门不过
+// 关无人再试」缺口：全新安装时底栏 config 走网络无缓存，allReady 门
+// 的成熟可能晚于任何单次触发的时点。
+// 有界性（写死，无周期调度）：再试只能经本函数排出，每排一次
+// gHealRetries +1 且封顶 8 次；gHealPending 保证至多一发在途；首次填
+// 充成功后 gLastFillSig 非空，本函数直接返回并清零计数、永久停摆。
+// 故成功前自愈再试至多 8 发（约 4 秒），与 30 秒启动链叠加覆盖成熟窗。
+
+static int gHealRetries = 0;
+static BOOL gHealPending = NO;
+
+static void HSDMaybeHeal(void) {
+    if (gLastFillSig) { gHealRetries = 0; return; } // 已有成功填充：自愈使命结束
+    if (gPatchAbsent) return;                        // 守卫锁存：再试无意义
+    if (!gDataBar) return;                           // 数据栏未捕获：靠事件钩子/启动链，不在此空转
+    if (gHealPending || gHealRetries >= 8) return;
+    gHealPending = YES;
+    gHealRetries++;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        gHealPending = NO;
+        HSDAttemptFill("heal");
+    });
+}
+
 // 填充入口：全程 @try/@catch。喂数链里的任何 NSException 一律静默
 // 吞掉并降级为不填——绝不许把 App 带崩（v1.0 的钩子路径无包裹，异常
 // 直达未捕获即闪退）。注：EXC_BAD_ACCESS 类硬信号 catch 不住，那一类
@@ -612,6 +655,7 @@ static void HSDAttemptFill(const char *via) {
     } @catch (NSException *e) {
         (void)e; // 静默降级（v1.2 无日志）
     }
+    HSDMaybeHeal(); // v1.4：未成功且数据栏已捕获时，排有界自愈再试
 }
 
 // 去抖调度：updateButton 一轮连发多次（每按钮一次），以代际计数合并为
@@ -647,7 +691,9 @@ static void HSD_UpdateButton(id self, SEL _cmd, id btn, BOOL selected) {
 static void HSDInstallUpdateHook(void) {
     if (gUpdateHookInstalled) return;
     if (!gSwiftBarCls) return;
-    gUpdateHookInstalled = YES;
+    // v1.4 卫生：锁存 gUpdateHookInstalled 改到校验与换 IMP 全部成功
+    // 之后才置位（v1.3 及以前在校验前先置位，早期瞬时失败会把钩子
+    // 永久锁死、后续 HSDInstall 一律空转——EMPTYBAR-RECON Q1 指出）。
     SEL sel = NSSelectorFromString(@"updateButtonWithButton:selected:");
     Class defCls = HSDFindDefiningClass(gSwiftBarCls, sel, [UITabBar class]);
     if (!defCls) return;
@@ -661,15 +707,21 @@ static void HSDInstallUpdateHook(void) {
     if (rt) free(rt);
     if (!sigOK) return;
     gOrigUpdateButton = HSDSwap(defCls, sel, (IMP)HSD_UpdateButton, 4, "update-button");
+    if (gOrigUpdateButton) gUpdateHookInstalled = YES;
 }
 
-#pragma mark - 有界启动序列（v1.2 替代 v1.1 的常驻轮询）
-// 加载后约 4 秒窗口内以 0.25s 一拍重试：装钩（幂等）→ 找容器 → 补首填
-//（防 updateButton 轮次早于钩子安装的极端情况）。终止条件写死在
-// HSDLaunchStep 内：elapsed ≥ 4.0s 或步数 > 16 任一满足即置
-// gLaunchDone 并 return、不再调度——链条到点自停，4 秒后进程内不存在
-// 任何周期性调度。稳态填充全部由事件钩子驱动（updateButton 轮次 /
-// 三件套捕获新数据栏，见 HSDScheduleFill / HSDCaptureFromTrio）。
+#pragma mark - 有界启动序列（v1.2 替代 v1.1 的常驻轮询；v1.4 视界放宽）
+// 加载后约 30 秒窗口内以 0.25s 一拍重试：装钩（幂等）→ 找容器 → 补首
+// 填（防 updateButton 轮次早于钩子安装的极端情况）。终止条件写死在
+// HSDLaunchStep 内：首次填充成功（gLastFillSig 置位）、elapsed ≥ 30.0s、
+// 步数 > 120 三者任一满足即置 gLaunchDone 并 return、不再调度——链条
+// 成功即停 / 到点自停，窗口过后进程内不存在任何周期性调度。稳态填充
+// 全部由事件钩子驱动（updateButton 轮次 / 三件套捕获新数据栏，见
+// HSDScheduleFill / HSDCaptureFromTrio），外加 v1.4 的有界自愈再试。
+// v1.4 视界由 v1.2 的约 4 秒放宽到约 30 秒：EMPTYBAR-RECON 定案全新
+// 安装时 allReady 门（底栏 config 走网络、无缓存）成熟晚于 4 秒窗口；
+// v1.1 的常驻轮询恰有约 30 秒的填充视界吸收之。本节以有界链复刻该
+// 视界，不恢复常驻轮询。
 
 static BOOL gLaunchStarted = NO;
 static BOOL gLaunchDone = NO;
@@ -683,8 +735,8 @@ static void HSDLaunchStep(void) {
     } @catch (NSException *e) {
         (void)e; // 静默（v1.2 无日志）
     }
-    if (HSDElapsed() >= 4.0 || ++gLaunchSteps > 16) {
-        gLaunchDone = YES; // 到点自停：不再调度下一步
+    if (gLastFillSig || HSDElapsed() >= 30.0 || ++gLaunchSteps > 120) {
+        gLaunchDone = YES; // 成功即停 / 到点自停：不再调度下一步
         return;
     }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)),
@@ -823,7 +875,7 @@ static void HSDInstall(void) {
 + (void)load {
     HSDEnsureStart();
     HSDInstall();
-    // 主队列起来后走有界启动序列（约 4 秒自停，见 HSDLaunchStep）；
+    // 主队列起来后走有界启动序列（约 30 秒自停、首填成功即停，见 HSDLaunchStep）；
     // +1.5s / +3.5s 两次单发补装钩与 v1.1 同（均为单发、非周期调度）。
     dispatch_async(dispatch_get_main_queue(), ^{ HSDInstall(); HSDStartLaunchSequence(); });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
