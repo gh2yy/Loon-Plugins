@@ -630,6 +630,23 @@
 //         刻）作判据；原栏 setHidden: 影子新增最近藏/显写
 //         入时刻记录。v4.8 信号链日志全保留；除 A/B 外行
 //         为与 v4.8 一致。回滚 = v4.8（或 v4.4）。
+//   v4.10（2026-12-25，诊断版：信号日志落盘持久化，行为与
+//     v4.9 逐字一致、不修任何功能问题）：起因——用户实测点
+//     看山/消息后栏消失，而这两页到不了插件设置页（看山的
+//     ☰ 是独立的首页侧栏、无设置入口；消息页无路），困在
+//     无栏页只能杀 App，进程内环形缓冲随进程清零、切页证
+//     据两度丢失。本版只给日志加落盘：ZPSignalLog 在写环形
+//     缓冲的同时，把同一行经串行队列追加到知乎容器内固定
+//     文件（Application Support/zhplugin-signals.log，逐
+//     行 open-append-write-close、写失败静默）；进程启动
+//     先整理文件（超 512 KB 时保留尾部约 60%，只在启动做
+//     一次）并写一行会话分隔标记（版本 + 墙钟时刻 +
+//     pid）。诊断导出在本进程段之后新增「信号链日志（上
+//     一进程）」段：以本进程标记为界，取上一段会话的尾部
+//     至多 200 行，无记录时明写。新复现法：点目标 tab 至
+//     栏消失 → 杀知乎 → 重开 → 导出诊断，判读看「上一进
+//     程」段。换装/frame/对账/保险丝/横幅各段与 v4.9 一
+//     致。回滚 = v4.9（或 v4.4）。
 //
 //// 纯黑背景口径（本轮静态定案，详见 PATCH_NOTES v3 段）：
 //   知乎颜色总发色点是 ZHThemeManage（ZHCoreTheme）：
@@ -687,6 +704,7 @@
 #import <stdlib.h> // v4.3：GuideBubbleView 类表扫描用 malloc/free
 #import <dlfcn.h>
 #import <execinfo.h>
+#import <unistd.h> // v4.10：会话标记用 getpid
 
 static char kNavHostKey;   // 自建导航容器（透明 UIView，挂 keyWindow）
 static char kNavGlassKey;  // 导航玻璃面（ZPGlassView，垫在容器内 index 0）
@@ -3275,11 +3293,89 @@ static IMP ZHSwap(Class cls, SEL sel, IMP newImp); // 前置声明（定义在�
 // VM 地址（基址口径 0x100000000，与反汇编地址可直接对照）。
 static NSMutableArray *gSignalLog = nil;
 static NSObject *gSignalLock = nil;
+// ── v4.10 信号日志落盘（跨进程留存）────────────────────
+// 动机（见文件头 v4.10 段）：进程内环形缓冲随进程清零，困
+// 在无栏页杀 App 后证据丢失。本节只做一件事：ZPSignalLog
+// 的每一行在进环形缓冲的同时，经一条串行队列逐行追加到知
+// 乎容器内固定文件 zhplugin-signals.log；进程启动时先整
+// 理文件（超上限保留尾部约 60%）并写一行会话分隔标记，诊
+// 断导出据标记切出「上一进程」段。写盘全程 @try、失败静
+// 默，绝不冒泡到业务线程；日志内容与本进程段口径不变。
+static dispatch_queue_t gSignalFileQueue = nil;
+static NSString *gSignalFilePath = nil;    // 落盘文件绝对路径（init 时定，全程持有）
+static NSString *gSignalSessionMark = nil; // 本进程会话标记行全文（导出切分用，全程持有）
+static const unsigned long long kZPSignalFileCap = 512ULL * 1024ULL; // 落盘上限 512 KB
+static NSString *ZPSignalFilePathMake(void) {
+    NSArray *dirs = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES);
+    NSString *dir = dirs.firstObject;
+    if (!dir.length) {
+        dirs = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
+        dir = dirs.firstObject;
+    }
+    if (!dir.length) dir = NSTemporaryDirectory();
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir
+        withIntermediateDirectories:YES attributes:nil error:nil];
+    return [dir stringByAppendingPathComponent:@"zhplugin-signals.log"];
+}
+// 落盘原语：只许在 gSignalFileQueue 上跑。open-append-
+// write-close 逐行；文件不存在先建。任何异常就地吞掉。
+static void ZPSignalFileAppendRaw(NSString *text) {
+    if (!gSignalFilePath.length || !text.length) return;
+    @try {
+        NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
+        if (!data.length) return;
+        NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:gSignalFilePath];
+        if (!fh) {
+            [[NSFileManager defaultManager] createFileAtPath:gSignalFilePath contents:nil attributes:nil];
+            fh = [NSFileHandle fileHandleForWritingAtPath:gSignalFilePath];
+        }
+        if (!fh) return;
+        [fh seekToEndOfFile];
+        [fh writeData:data];
+        [fh closeFile];
+    } @catch (id e) { /* 静默：日志落盘失败不影响主逻辑 */ }
+}
+// 进程启动一次性整理（串行队列首跑，先于任何日志行落盘）：
+// 超上限则保留尾部约 60%（切点进到下一行行首对齐，避免半
+// 行残片），随后写入本进程会话标记。只在启动做一次。
+static void ZPSignalFileBoot(void) {
+    @try {
+        NSDictionary *attrs = [[NSFileManager defaultManager]
+            attributesOfItemAtPath:gSignalFilePath error:nil];
+        unsigned long long size = [attrs fileSize];
+        if (size > kZPSignalFileCap) {
+            NSData *data = [NSData dataWithContentsOfFile:gSignalFilePath];
+            if (data && data.length == size && size > 0) {
+                NSUInteger cut = (NSUInteger)size - (NSUInteger)(size * 3 / 5);
+                const unsigned char *p = (const unsigned char *)data.bytes;
+                while (cut < (NSUInteger)size && p[cut] != '\n') cut++;
+                if (cut < (NSUInteger)size) cut++; // 吃掉行首换行本身
+                if (cut > 0 && cut < (NSUInteger)size) {
+                    [[data subdataWithRange:NSMakeRange(cut, (NSUInteger)size - cut)]
+                        writeToFile:gSignalFilePath atomically:NO];
+                }
+            }
+        }
+    } @catch (id e) { /* 静默 */ }
+    if (gSignalSessionMark.length)
+        ZPSignalFileAppendRaw([gSignalSessionMark stringByAppendingString:@"\n"]);
+}
 static void ZPSignalInitOnce(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         gSignalLog = [[NSMutableArray alloc] init];
         gSignalLock = [[NSObject alloc] init];
+        // v4.10：落盘基础设施（队列/路径/会话标记只在此定一次；
+        // 整理 + 写标记排在串行队列最前，后续日志行依次跟进）
+        gSignalFileQueue = dispatch_queue_create("com.zhihu.zhplugin.signallog", DISPATCH_QUEUE_SERIAL);
+        gSignalFilePath = [ZPSignalFilePathMake() retain];
+        NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
+        fmt.dateFormat = @"yyyy-MM-dd HH:mm:ss";
+        gSignalSessionMark = [[NSString alloc] initWithFormat:
+            @"===== zhplugin v4.10 进程启动 %@ pid=%d =====",
+            [fmt stringFromDate:[NSDate date]], (int)getpid()];
+        [fmt release];
+        dispatch_async(gSignalFileQueue, ^{ ZPSignalFileBoot(); });
     });
 }
 static void ZPSignalLog(NSString *line) {
@@ -3290,6 +3386,10 @@ static void ZPSignalLog(NSString *line) {
         [gSignalLog addObject:stamped];
         while (gSignalLog.count > 400) [gSignalLog removeObjectAtIndex:0];
     }
+    // v4.10：同一行落盘（串行队列逐行追加，与启动整理/标记
+    // 严格同序；写盘在队列线程做，不占调用方线程）
+    NSString *diskLine = [stamped stringByAppendingString:@"\n"];
+    dispatch_async(gSignalFileQueue, ^{ ZPSignalFileAppendRaw(diskLine); });
 }
 static NSString *ZPSignalSym(void *addr) {
     if (!addr) return @"?";
@@ -3307,13 +3407,48 @@ static NSString *ZPSignalSym(void *addr) {
     }
     return [NSString stringWithFormat:@"%p", addr];
 }
+// v4.10：上一进程段导出——读落盘文件（在落盘串行队列上同
+// 步读，与逐行追加不交错），以本进程会话标记行为界：标记
+// 之前若还有更早的标记行，上一段会话从那行起；没有更早标
+// 记则从文件头起（尾部截断可能吃掉旧标记，残段仍是上一会
+// 话的尾）。取该段尾部至多 200 行。文件缺失/读不到/本进
+// 程标记不在文件内/上一段为空，一律明写「无上一进程记录」。
+static void ZPAppendPrevSignalDiag(NSMutableString *s) {
+    [s appendString:@"信号链日志（上一进程）:\n"];
+    ZPSignalInitOnce();
+    __block NSString *content = nil;
+    dispatch_sync(gSignalFileQueue, ^{
+        content = [[NSString alloc] initWithContentsOfFile:gSignalFilePath
+            encoding:NSUTF8StringEncoding error:nil];
+    });
+    if (!content.length) { [content release]; [s appendString:@"  （无上一进程记录）\n"]; return; }
+    NSArray *lines = [content componentsSeparatedByString:@"\n"];
+    [content release];
+    NSInteger cur = -1; // 本进程标记行下标（自尾向前找第一个全等行）
+    for (NSInteger i = (NSInteger)lines.count - 1; i >= 0; i--) {
+        if ([lines[i] isEqualToString:gSignalSessionMark]) { cur = i; break; }
+    }
+    if (cur <= 0) { [s appendString:@"  （无上一进程记录）\n"]; return; }
+    NSInteger start = 0; // 上一段会话起点：cur 之前最后一个标记行
+    for (NSInteger i = cur - 1; i >= 0; i--) {
+        NSString *l = lines[i];
+        if ([l hasPrefix:@"===== zhplugin "] && [l hasSuffix:@"====="]) { start = i; break; }
+    }
+    NSArray *seg = [lines subarrayWithRange:NSMakeRange((NSUInteger)start, (NSUInteger)(cur - start))];
+    while (seg.count && ![seg.lastObject length])
+        seg = [seg subarrayWithRange:NSMakeRange(0, seg.count - 1)];
+    if (!seg.count) { [s appendString:@"  （无上一进程记录）\n"]; return; }
+    if (seg.count > 200) seg = [seg subarrayWithRange:NSMakeRange(seg.count - 200, 200)];
+    for (NSString *l in seg) [s appendFormat:@"  %@\n", l];
+}
 static void ZPAppendSignalDiag(NSMutableString *s) {
     ZPSignalInitOnce();
     [s appendString:@"信号链日志（v4.8 诊断版：原栏显隐信号全记录，只记不改）:\n"];
     NSArray *lines = nil;
     @synchronized (gSignalLock) { lines = [[gSignalLog copy] autorelease]; }
-    if (!lines.count) { [s appendString:@"  （无记录）\n"]; return; }
-    for (NSString *l in lines) [s appendFormat:@"  %@\n", l];
+    if (!lines.count) { [s appendString:@"  （无记录）\n"]; }
+    else { for (NSString *l in lines) [s appendFormat:@"  %@\n", l]; }
+    ZPAppendPrevSignalDiag(s); // v4.10：上一进程段紧随本进程段之后
 }
 // 容器钩子的实值小读：isTabBarShown 与 tabBar.hidden 都是纯
 // getter（静态已核为属性存取），日志前后各读一次对照去重。
