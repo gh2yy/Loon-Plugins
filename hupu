@@ -19,16 +19,16 @@
 hide_deeptalk_tab = switch,true,tag=隐藏深聊tab,desc=版本号伪装成 8.2.81 后服务端在底栏清单里多下发「深聊」tab，但 8.1.9 包里没有深聊功能、点开是空白页；开启后从 getBottomNav 清单里删掉该项，底栏回到首页/专区/我的；默认开
 
 [Script]
-http-request ^https?:\/\/goblin\.hupu\.com\/.*interfaceAd\/getOther\/.* script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/hupu.js?v=14, timeout=10, tag=虎扑-去广告含开屏
-http-response ^https?:\/\/goblin\.hupu\.com\/.*interfaceAd\/getOther\/.* script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/hupu.js?v=14, requires-body=true, timeout=10, tag=虎扑-去广告含开屏-响应兜底
-http-response ^https?:\/\/bbs\.mobileapi\.hupu\.com\/.*\/threads\/refactor\/.* script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/hupu.js?v=14, requires-body=true, timeout=10, tag=虎扑-去问深聊
-http-response ^https?:\/\/bbs\.mobileapi\.hupu\.com\/.*bbsallapi\/recommend\/v2\/getRecommendList script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/hupu.js?v=14, requires-body=true, timeout=10, tag=虎扑-去游戏推广卡
-http-response ^https?:\/\/games\.mobileapi\.hupu\.com\/.*bbsallapi\/recommend\/v2\/getRecommendList script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/hupu.js?v=14, requires-body=true, timeout=10, tag=虎扑-去游戏推广卡-games域名
-http-response ^https?:\/\/games\.mobileapi\.hupu\.com\/[^\/]+\/[^\/]+\/bplapi\/device\/v1\/nav\/getBottomNav script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/hupu.js?v=14, requires-body=true, timeout=10, argument=[{hide_deeptalk_tab}], tag=虎扑-去底部tab
-http-response ^https?:\/\/games\.mobileapi\.hupu\.com\/[^\/]+\/[^\/]+\/bplapi\/device\/v1\/init script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/hupu.js?v=14, requires-body=true, timeout=10, tag=虎扑-去首页热榜
-http-response ^https?:\/\/games\.mobileapi\.hupu\.com\/[^\/]+\/[^\/]+\/bplapi\/device\/v1\/frontendofflinepkg\/upgradeListByCodes script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/hupu.js?v=14, requires-body=true, timeout=10, tag=虎扑-详情包换黑包
-http-response ^https?:\/\/w1\.hoopchina\.com\.cn\/games\/static\/bbs-m-web\/.*\.css script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/hupu.js?v=14, requires-body=true, timeout=10, tag=虎扑-详情页深色
-http-response ^https?:\/\/games\.mobileapi\.hupu\.com\/[^\/]+\/[^\/]+\/basketballapi\/news\/v3\/tab script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/hupu.js?v=14, requires-body=true, timeout=10, tag=虎扑-NBA入口精简
+http-request ^https?:\/\/goblin\.hupu\.com\/.*interfaceAd\/getOther\/.* script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/hupu.js?v=15, timeout=10, tag=虎扑-去广告含开屏
+http-response ^https?:\/\/goblin\.hupu\.com\/.*interfaceAd\/getOther\/.* script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/hupu.js?v=15, requires-body=true, timeout=10, tag=虎扑-去广告含开屏-响应兜底
+http-response ^https?:\/\/bbs\.mobileapi\.hupu\.com\/.*\/threads\/refactor\/.* script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/hupu.js?v=15, requires-body=true, timeout=10, tag=虎扑-去问深聊
+http-response ^https?:\/\/bbs\.mobileapi\.hupu\.com\/.*bbsallapi\/recommend\/v2\/getRecommendList script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/hupu.js?v=15, requires-body=true, timeout=10, tag=虎扑-去游戏推广卡
+http-response ^https?:\/\/games\.mobileapi\.hupu\.com\/.*bbsallapi\/recommend\/v2\/getRecommendList script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/hupu.js?v=15, requires-body=true, timeout=10, tag=虎扑-去游戏推广卡-games域名
+http-response ^https?:\/\/games\.mobileapi\.hupu\.com\/[^\/]+\/[^\/]+\/bplapi\/device\/v1\/nav\/getBottomNav script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/hupu.js?v=15, requires-body=true, timeout=10, argument=[{hide_deeptalk_tab}], tag=虎扑-去底部tab
+http-response ^https?:\/\/games\.mobileapi\.hupu\.com\/[^\/]+\/[^\/]+\/bplapi\/device\/v1\/init script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/hupu.js?v=15, requires-body=true, timeout=10, tag=虎扑-去首页热榜
+http-response ^https?:\/\/games\.mobileapi\.hupu\.com\/[^\/]+\/[^\/]+\/bplapi\/device\/v1\/frontendofflinepkg\/upgradeListByCodes script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/hupu.js?v=15, requires-body=true, timeout=10, tag=虎扑-详情包换黑包
+http-response ^https?:\/\/w1\.hoopchina\.com\.cn\/games\/static\/bbs-m-web\/.*\.css script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/hupu.js?v=15, requires-body=true, timeout=10, tag=虎扑-详情页深色
+http-response ^https?:\/\/games\.mobileapi\.hupu\.com\/[^\/]+\/[^\/]+\/basketballapi\/news\/v3\/tab script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/hupu.js?v=15, requires-body=true, timeout=10, tag=虎扑-NBA入口精简
 
 [Rewrite]
 ^https?:\/\/api-access\.pangolin-sdk-toutiao\d?\.com\/api\/ad\/union\/sdk\/get_ads\/.* reject-200

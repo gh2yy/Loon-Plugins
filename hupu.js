@@ -115,7 +115,6 @@
         if (tm) firstTitle = tm[1];
         console.log('[游戏卡] 已过滤 ' + dropped.length + ' 条，标题：' + firstTitle);
         console.log('[游戏卡] 被删条目：' + JSON.stringify(dropped[dropped.length - 1]).slice(0, 1200));
-        $notification.post('虎扑游戏推广卡已过滤', '删掉 ' + dropped.length + ' 条', firstTitle || JSON.stringify(dropped[dropped.length - 1]).slice(0, 200));
         $done({ body: JSON.stringify(obj) });
         return;
       }
