@@ -1,4 +1,8 @@
-// HPSelfDraw-v1.11.m — 喂数版（feed-only）：底层补丁路线的数据面（v125 戳版 + 主程序 4 字节 NOP 专用）
+// HPSelfDraw-v1.12.m — 喂数版（feed-only）：底层补丁路线的数据面（v125 戳版 + 主程序 4 字节 NOP 专用）
+// v1.12 增量（对 v1.11 的唯一改动：底栏图标再缩小一点，用户定版 v140
+//   后反馈图标略大）：填充时 item 图标目标尺寸 28x28pt → 25x25pt
+//   （HSDResize28 改 HSDResize25，普通图/选中图同口径）；标题、标题
+//   色、间距节、填充逻辑全部与 v1.11 逐字不变，文字大小不动。
 // v1.11 增量（对 v1.8 的改动只有间距节：守卫按 v1.10 诊断日志实证
 //   修正 + 覆盖面补齐到五个 item 类；底栏喂数本体与 v1.4 逐字不变）：
 //   v1.10 诊断版真机日志（2026-12-25 18:23 用户导出）定案——触发点
@@ -84,7 +88,7 @@
 //   自建栏后必然在新栏上走 updateButton 轮次（且三件套会带新栏参数），
 //   接收者/参数指针一变即判重建（见 HSDNoteDataBar）。
 // 填充：3 个按钮须个个有非空标题与普通图才动手（数据未齐等下一轮事件）；
-//   把 title/image/selectedImage 写进各子 VC 的 tabBarItem（图缩 28x28pt、
+//   把 title/image/selectedImage 写进各子 VC 的 tabBarItem（图缩 25x25pt、
 //   AlwaysOriginal，沿 v0.9）。系统栏 items 不直设——本架构下栏从未被替换，
 //   控制器把 VC item 同步进栏是初始 setup 的标准流程。标题色沿 v0.9
 //   HSDApplyColors 口径：只写标题文字色的外观 + tintColor，不碰背景。
@@ -554,18 +558,18 @@ static void HSDColorReadback(int gen, int retriesLeft) {
 
 #pragma mark - 填充（数据栏按钮 → 系统栏 item；幂等）
 
-// 源图是 144x144px@1x（=144pt），不缩直接塞进 item 会撑爆；统一缩到 28x28pt、
-// 按屏幕 scale 出图，渲染模式钉 AlwaysOriginal（沿 v0.9）。
-static UIImage *HSDResize28(UIImage *src) {
+// 源图是 144x144px@1x（=144pt），不缩直接塞进 item 会撑爆；统一缩到 25x25pt、
+// 按屏幕 scale 出图，渲染模式钉 AlwaysOriginal（沿 v0.9；v1.12 由 28 改 25）。
+static UIImage *HSDResize25(UIImage *src) {
     if (!src || src.size.width <= 0 || src.size.height <= 0) return nil;
-    CGSize sz = CGSizeMake(28, 28);
+    CGSize sz = CGSizeMake(25, 25);
     UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
     fmt.scale = [UIScreen mainScreen].scale;
     fmt.opaque = NO;
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:sz format:fmt];
     UIImage *out = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
         (void)ctx;
-        [src drawInRect:CGRectMake(0, 0, 28, 28)];
+        [src drawInRect:CGRectMake(0, 0, 25, 25)];
     }];
     [renderer release];
     if (!out) return nil;
@@ -626,8 +630,8 @@ static void HSDAttemptFillBody(const char *via) {
         UITabBarItem *item = vc.tabBarItem;
         UIView *btn = btns[i];
         NSString *title = HPGetObj(btn, @"title");
-        UIImage *rN = HSDResize28((UIImage *)HPGetObj(btn, @"normalImage"));
-        UIImage *rH = HSDResize28((UIImage *)HPGetObj(btn, @"hightlightImage"));
+        UIImage *rN = HSDResize25((UIImage *)HPGetObj(btn, @"normalImage"));
+        UIImage *rH = HSDResize25((UIImage *)HPGetObj(btn, @"hightlightImage"));
         if (item) {
             if (title) item.title = title;
             if (rN) item.image = rN;
