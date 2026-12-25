@@ -671,81 +671,29 @@
 //     行落盘（压住者的类名供真机判读）。只动原生栏自身
 //     位次，不碰知乎任何视图与信号；其余与 v4.10 逐字
 //     一致。回滚 = v4.10（或 v4.4）。
-//   v4.12（2026-12-25，修复版：选中色与图标墨迹双修）：起因——
-//     v4.11 真机验收通过后，用户拿商店原版同机对比底栏：
-//     ①原版选中态是与未选同色的实心填充图（浅黑/深白）、
-//     全栏无蓝，我方选中图标却是蓝色；②原版图标字形明显
-//     更大。量测（原版/v4.11 双截图逐 tab 量墨迹 + Lottie
-//     源几何 + 原栏布局口径交叉验证）：原版墨迹宽 20–22pt
-//     （对 24pt 图标框 83–93%）；我方仅 17–19pt（71–79%），
-//     比值 ≈24/28。定因两条：
-//     ①颜色——原版两态差异由 imageSet 图片本体携带（选中
-//     是另一张预着色实心图），ZHTabBar 全模块从不给
-//     iconImageView 写 tintColor；我方却把两态图强转
-//     AlwaysTemplate、再拿抓来的继承 tint 给 appearance
-//     iconColor 染色，选中即被系统 tint 染蓝（实测
-//     #0082F7）。修法：两态图一律 AlwaysOriginal 直用原
-//     图，换装路径整条 tint 通道弃用——ZHItemIcon 在换装
-//     两处调用点（同步主循环/翻态补帧）不再回读 srcTint，
-//     帧缓存不再存 tintN/tintS，appearance 不再写
-//     iconColor；标签两态色维持现行抄取（已实证与原版一
-//     致：浅近黑/深纯白、两态同色）。旧自建栏路径的
-//     zpSyncIcon tint 不属原生栏、逐字不动。
-//     ②墨迹——抓到的源图是 28×28pt 画布（tab imageSet 口
-//     径），原栏 iconImageView 以原生尺寸居中呈现（画布边
-//     距溢出 24 框被裁、墨迹按原生尺寸落框）；旧规格化把
-//     整画布 aspect-fit 进 24×24，墨迹随之 ×24/28≈0.857
-//     （Feed 墨顶位置实测反证原版非 fit：fit 下墨高须
-//     25.3pt 且墨顶溢出画布，不可能）。系统图槽对 24×24
-//     输出图 1:1 呈现、无第二重缩。修法：ZPSwapNormImage
-//     非头像分支改原生尺寸居中绘入 24×24（源画布大于盒
-//     时边距对称裁切、小于盒时留白，与原栏呈现同口径），
-//     输出墨迹即原版口径 20–22pt；仅当源图异常大（任一
-//     边 >36pt、非本数据源口径）回落旧 aspect-fit 防裁
-//     字形主体。绘入偏移另按实测墨迹外接框修正：原版墨
-//     迹可溢出 24 框下沿 0–1.4pt（靠 imageView 不裁绘制
-//     才完整），24×24 栅格图装不下溢出，墨迹将出界时按
-//     轴最小位移拉回框内保全字形（位置差至多即溢出
-//     量）。头像分支（AlwaysOriginal+圆形裁剪+fit）逐字
-//     不动。层级维护/对账/落盘/保险丝与 v4.11 逐字一
-//     致。回滚 = v4.11（或 v4.4）。
-//   v4.13（2026-12-25，修复版：图标墨迹归一，治 v4.12 真
-//     机裁边）：起因——v4.12 真机截图四 tab 图标全部左
-//     侧被平切、整体左移约 2pt 上移约 1.7pt（逐 tab 量
-//     测：可见墨迹左缘贴死图槽左界、宽度比原版少
-//     0–1.3pt，高度完整）。定因（已验证，本地仿真逐数
-//     复现）：v4.12 的 ZPImageInkRect 对源图做 alpha>12
-//     的原始外接框扫描——真实抓图右下角带有极淡的杂点
-//     像素（四 tab 一致，量级为画布右下角 (28.0, 27.7)
-//     一带），原始框被杂点撑到画布右下角，拉回分支随
-//     之把整幅图按 (inkRight-24, inkBottom-24) 多移约
-//     (2.1, 1.65)pt，字形左缘被推出画布裁掉。构造图仿
-//     真没仿出来，是因为构造源图的透明边距是干净的、
-//     没有角部杂点，拉回分支在仿真里根本没触发。修法
-//     两件：①墨迹量测改连通域口径——对 alpha>12 掩码
-//     做 8 连通分量标记，只保留质量 ≥ 最大分量 1% 的
-//     分量（字形的描边/圆点等合法分量远在门槛上，孤
-//     立杂点被整分量剔除），外接框取保留分量的并集，
-//     对相切字形（圆环/弧线）也无投影质量阈值那种内
-//     缩偏差；②规格化改按墨迹归一——逐图以实测墨迹
-//     框为准，缩放+平移使输出墨迹落在原版同 tab 的目
-//     标墨迹框（直测表，墨心横坐标四 tab 同为 11.9：
-//     首页 (1.55,3.0,20.7,21.3)、看山 (1.9,2.3,20.0,
-//     22.2)、消息 (0.9,4.3,22.0,19.5)、我的 (0.9,3.7,
-//     22.0,21.7)，选中/未选同目标；墨迹
-//     宽高比与目标冲突时等比 fit 墨迹框、居中于目标墨
-//     心；目标框本身溢出 24 框下沿的（原版靠不裁绘制
-//     容忍的 0.3–1.4pt）按轴最小位移拉回框内，墨迹绝
-//     不出框。源图墨迹与目标逐边差 ≤0.75pt 时仍走零
-//     拷贝。identifier 取不到目标、或墨迹量测失败时，
-//     回落 v4.12 原生绘入+拉回口径（拉回用新墨迹框）。
-//     本地自验升级：构造源图带角部杂点/偏心墨迹/贴边
-//     墨迹/缩小墨迹四类几何，旧链复现真机裁边（绘入
-//     原点 (-4.00,-3.67)、首页输出墨迹 (0,1.3) 宽
-//     20.3 与真机逐数吻合），新链 24/24 例输出墨迹与
-//     目标逐项对齐（±0.45pt 内）且无裁切。颜色修
-//     （AlwaysOriginal/弃 tint）与 v4.12 其余部分逐字
-//     保留。回滚 = v4.12（或 v4.4）。
+//   v4.14（2026-12-25，修复版：v4.11 基线 + 只移植
+//     v4.12 颜色修）：起因——v4.12/v4.13 的大小链（原
+//     生尺寸绘入/墨迹归一）真机两度被裁边，用户拍板大
+//     小回退、颜色保留：选中同色实心（v4.12 颜色修）她
+//     已实测认可、唯大小出事，要的是「颜色换了、大小
+//     没换」的组合。本版基线 = v4.11 逐字源码，只移植
+//     v4.12 修法①（颜色）：两态图一律 AlwaysOriginal
+//     直用原图（原版两态差异由图片本体携带、全模块从
+//     不写 tint，模板化 + 抓来的继承 tint 给
+//     appearance iconColor 染色会把选中染蓝、实测
+//     #0082F7）；换装路径整条 tint 通道弃用——
+//     ZHItemIcon 两处调用点（同步主循环/翻态补帧）改
+//     传 NULL 不回读 srcTint，帧缓存停存 tintN/tintS，
+//     同步签名串去掉两 tint 指针，appearance 删
+//     normal/selected.iconColor 两行；标签两态色维持
+//     v4.11 现行抄取（与原版一致）。
+//     ZPSwapNormImage 的画布尺寸与 aspect-fit 缩放链
+//     保持 v4.11 逐字口径（图标大小 = v4.11 的
+//     17–19pt 墨迹档，即用户要的「之前大小」），仅渲
+//     染模式一处由 AlwaysTemplate 改 AlwaysOriginal；
+//     v4.12 的 ZPImageInkRect/原生尺寸绘入与 v4.13 的
+//     连通域/目标表一概不带。层级维护/对账/保险丝/落
+//     盘与 v4.11 逐字一致。回滚 = v4.11（或 v4.4）。
 //
 //// 纯黑背景口径（本轮静态定案，详见 PATCH_NOTES v3 段）：
 //   知乎颜色总发色点是 ZHThemeManage（ZHCoreTheme）：
@@ -2151,236 +2099,34 @@ static NSMutableDictionary *ZPSwapFrameCacheEntry(NSInteger ident) {
     return e;
 }
 
-// 换装图标规格化（v4.13 改口径，定因见文件头 v4.13 段）：
-// 输出钉死 24×24pt（模型 appearance.imageSize 24 口径）。
-// 两态图一律 AlwaysOriginal 直用原图——原版两态差异由图
-// 片本体携带（选中是预着色实心图）、全模块不写 tint，模
-// 板化 + tint 染色只会把选中染蓝（v4.12 口径，保留）。
-// 非头像且 identifier 有目标墨迹框时走墨迹归一：逐图以
-// 实测墨迹框为准，缩放+平移使输出墨迹落在该 tab 的目
-// 标框（原版直测表，见 ZPSwapTargetInkRect），墨迹宽高
-// 比与目标冲突时等比 fit、居中于目标墨心；落位后按轴
-// 最小位移拉回 24 框内（目标框下沿溢出 0.3–1.4pt 的部
-// 分即在此让位），墨迹绝不出框；源图墨迹与目标逐边差
-// ≤0.75pt 时零拷贝、只改渲染模式。无目标（未知
-// identifier）或墨迹量测失败时回落 v4.12 口径：源图按
-// 原生尺寸居中绘入、墨迹将出界时最小位移拉回；源图任
-// 一边 >36pt 回落 aspect-fit 防裁字形主体。头像
-// AlwaysOriginal + 圆形裁剪（补回原图层圆角观感），
-// 仍走 fit 绘入，逐字沿旧口径。
-
-// 源图墨迹外接框（点坐标、原点左上）：把图绘进位图上
-// 下文，对 alpha>12 掩码做 8 连通分量标记，逐分量累计
-// alpha 质量与外接框，只保留质量 ≥ 最大分量 1% 的分量
-// （v4.13 改口径：v4.12 的原始外接框会被源图角部的孤
-// 立杂点撑大——真机四 tab 抓图右下角均有极淡杂点、原
-// 始框被撑到画布角，拉回分支随之误移整图、字形被
-// 裁；杂点自成微分量、整分量剔除，字形的描边/圆点等
-// 合法分量质量远在门槛上），墨迹框取保留分量外接框
-// 的并集。无墨迹/失败返回 NO。只在规格化（重建时）调
-// 用，84×84 量级扫描、成本可忽略。
-static BOOL ZPImageInkRect(UIImage *img, CGRect *outInk) {
-    CGImageRef cg = img.CGImage;
-    if (!cg) return NO;
-    size_t w = CGImageGetWidth(cg), h = CGImageGetHeight(cg);
-    if (!w || !h || w > 1024 || h > 1024) return NO;
-    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-    uint8_t *px = (uint8_t *)malloc((size_t)w * h * 4);
-    CGContextRef ctx = px ? CGBitmapContextCreate(px, w, h, 8, w * 4, cs,
-        kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big) : NULL;
-    BOOL ok = NO;
-    if (ctx) {
-        CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), cg);
-        CGContextRelease(ctx);
-        size_t n = w * h;
-        uint8_t *seen = (uint8_t *)calloc(n, 1);
-        size_t *stack = (size_t *)malloc(n * sizeof(size_t));
-        // 分量表（质量 + 缓冲区坐标外接框），按需扩容
-        size_t compCap = 64, compCnt = 0;
-        uint64_t *cMass = (uint64_t *)malloc(compCap * sizeof(uint64_t));
-        size_t *cBox = (size_t *)malloc(compCap * 4 * sizeof(size_t));
-        if (seen && stack && cMass && cBox) {
-            BOOL memFail = NO;
-            for (size_t sy = 0; sy < h && !memFail; sy++) {
-                for (size_t sx = 0; sx < w && !memFail; sx++) {
-                    size_t seed = sy * w + sx;
-                    if (seen[seed] || px[seed * 4 + 3] <= 12) continue;
-                    // 洪泛填充本分量（显式栈迭代）
-                    uint64_t mass = 0;
-                    size_t bx0 = sx, bx1 = sx, by0 = sy, by1 = sy, sp = 0;
-                    stack[sp++] = seed;
-                    seen[seed] = 1;
-                    while (sp > 0) {
-                        size_t cur = stack[--sp];
-                        size_t cx = cur % w, cy = cur / w;
-                        mass += px[cur * 4 + 3];
-                        if (cx < bx0) bx0 = cx;
-                        if (cx > bx1) bx1 = cx;
-                        if (cy < by0) by0 = cy;
-                        if (cy > by1) by1 = cy;
-                        for (int dy = -1; dy <= 1; dy++) {
-                            for (int dx = -1; dx <= 1; dx++) {
-                                if (!dx && !dy) continue;
-                                long nx = (long)cx + dx, ny = (long)cy + dy;
-                                if (nx < 0 || ny < 0 || nx >= (long)w || ny >= (long)h) continue;
-                                size_t ni = (size_t)ny * w + (size_t)nx;
-                                if (!seen[ni] && px[ni * 4 + 3] > 12) {
-                                    seen[ni] = 1;
-                                    stack[sp++] = ni;
-                                }
-                            }
-                        }
-                    }
-                    if (compCnt == compCap) {
-                        compCap *= 2;
-                        uint64_t *nm = (uint64_t *)realloc(cMass, compCap * sizeof(uint64_t));
-                        size_t *nb = (size_t *)realloc(cBox, compCap * 4 * sizeof(size_t));
-                        if (nm) cMass = nm;
-                        if (nb) cBox = nb;
-                        if (!nm || !nb) { compCnt = 0; memFail = YES; break; }
-                    }
-                    cMass[compCnt] = mass;
-                    cBox[compCnt * 4 + 0] = bx0;
-                    cBox[compCnt * 4 + 1] = by0;
-                    cBox[compCnt * 4 + 2] = bx1;
-                    cBox[compCnt * 4 + 3] = by1;
-                    compCnt++;
-                }
-            }
-            if (compCnt > 0) {
-                uint64_t maxMass = 0;
-                for (size_t i = 0; i < compCnt; i++)
-                    if (cMass[i] > maxMass) maxMass = cMass[i];
-                uint64_t thresh = maxMass / 100;
-                size_t x0 = w, x1 = 0, y0 = h, y1 = 0;
-                for (size_t i = 0; i < compCnt; i++) {
-                    if (cMass[i] < thresh) continue;
-                    if (cBox[i * 4 + 0] < x0) x0 = cBox[i * 4 + 0];
-                    if (cBox[i * 4 + 2] > x1) x1 = cBox[i * 4 + 2];
-                    if (cBox[i * 4 + 1] < y0) y0 = cBox[i * 4 + 1];
-                    if (cBox[i * 4 + 3] > y1) y1 = cBox[i * 4 + 3];
-                }
-                if (x1 >= x0 && y1 >= y0) {
-                    // 位图行序自下而上：y 翻回左上原点，再换算到点
-                    CGFloat sc = img.scale > 0 ? img.scale : 1;
-                    *outInk = CGRectMake(x0 / sc, (h - 1 - y1) / sc,
-                                         (x1 - x0 + 1) / sc, (y1 - y0 + 1) / sc);
-                    ok = YES;
-                }
-            }
-        }
-        if (seen) free(seen);
-        if (stack) free(stack);
-        if (cMass) free(cMass);
-        if (cBox) free(cBox);
-    }
-    if (px) free(px);
-    CGColorSpaceRelease(cs);
-    return ok;
-}
-
-// 原版目标墨迹框（identifier → 输出墨迹应落的框）：原版
-// 商店截图逐 tab 直测——尺寸取上一轮直测表（宽
-// 20.7/20.0/22.0/22.0、高 21.3/22.2/19.5/21.7），墨心横
-// 坐标四 tab 同为 11.9pt（图标墨心与标签墨心双实测对
-// 齐槽心），纵墨心由原版墨迹在 24 框内的偏移反推。选
-// 中/未选同 tab 同目标（原版两态是同画布的实心/描边
-// 变体、墨迹尺寸同级）。取不到目标返回 NO（回落口径）。
-static BOOL ZPSwapTargetInkRect(NSInteger ident, CGRect *out) {
-    switch (ident) {
-        case 0: *out = CGRectMake(1.55, 3.0, 20.7, 21.3); return YES; // 首页
-        case 2: *out = CGRectMake(1.90, 2.3, 20.0, 22.2); return YES; // 看山
-        case 4: *out = CGRectMake(0.90, 4.3, 22.0, 19.5); return YES; // 消息
-        case 5: *out = CGRectMake(0.90, 3.7, 22.0, 21.7); return YES; // 我的
-        default: return NO;
-    }
-}
-
-static UIImage *ZPSwapNormImage(UIImage *img, BOOL avatar, CGRect targetInk, BOOL hasTarget) {
+// 换装图标规格化：24×24pt（模型 appearance.imageSize 24 口
+// 径，不沿用自建按钮的 28）。两态图一律 AlwaysOriginal 直
+// 用原图（v4.14 颜色口径，同 v4.12 修法①：原版两态差异由
+// 图片本体携带、全模块不写 tint，v4.11 的 AlwaysTemplate
+// + iconColor 染色会把选中染蓝）；头像同为
+// AlwaysOriginal + 圆形裁剪（补回原图层圆角观感）。尺寸
+// 已合且非头像时零拷贝、只改渲染模式。画布尺寸与 fit 缩
+// 放链为 v4.11 逐字口径（大小不变，本函数本体仅渲染模式
+// 一处与 v4.11 不同）。
+static UIImage *ZPSwapNormImage(UIImage *img, BOOL avatar) {
     if (!img) return nil;
-    if (!avatar && hasTarget) {
-        // v4.13 墨迹归一：以实测墨迹框为准，缩放+平移落到
-        // 该 tab 的目标墨迹框；与目标逐边差 ≤0.75pt 且尺
-        // 寸已合时零拷贝。
-        CGRect ink;
-        if (ZPImageInkRect(img, &ink) && ink.size.width >= 2 && ink.size.height >= 2) {
-            if (CGSizeEqualToSize(img.size, CGSizeMake(24, 24)) &&
-                fabs(ink.origin.x - targetInk.origin.x) <= 0.75 &&
-                fabs(ink.origin.y - targetInk.origin.y) <= 0.75 &&
-                fabs(ink.size.width - targetInk.size.width) <= 0.75 &&
-                fabs(ink.size.height - targetInk.size.height) <= 0.75)
-                return [img imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
-            CGFloat sx = targetInk.size.width / ink.size.width;
-            CGFloat sy = targetInk.size.height / ink.size.height;
-            CGRect want = targetInk;
-            if (MIN(sx, sy) > 0 && MAX(sx, sy) / MIN(sx, sy) > 1.05) {
-                // 宽高比冲突：等比 fit 墨迹框、居中于目标墨心
-                CGFloat s = MIN(sx, sy);
-                sx = sy = s;
-                want.size = CGSizeMake(ink.size.width * s, ink.size.height * s);
-                want.origin = CGPointMake(
-                    targetInk.origin.x + (targetInk.size.width - want.size.width) / 2,
-                    targetInk.origin.y + (targetInk.size.height - want.size.height) / 2);
-            }
-            // 落位后拉回 24 框内（目标框下沿溢出处在此让位）
-            if (want.origin.x < 0) want.origin.x = 0;
-            if (want.origin.y < 0) want.origin.y = 0;
-            if (want.origin.x + want.size.width > 24) want.origin.x = 24 - want.size.width;
-            if (want.origin.y + want.size.height > 24) want.origin.y = 24 - want.size.height;
-            CGRect draw = CGRectMake(want.origin.x - ink.origin.x * sx,
-                                     want.origin.y - ink.origin.y * sy,
-                                     img.size.width * sx, img.size.height * sy);
-            UIGraphicsImageRenderer *renderer =
-                [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(24, 24)];
-            UIImage *out = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-                (void)ctx;
-                [img drawInRect:draw];
-            }];
-            [renderer release];
-            return [out imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
-        }
-        // 墨迹量测失败：落回下方 v4.12 口径
-    }
-    if (!avatar && CGSizeEqualToSize(img.size, CGSizeMake(24, 24)))
-        return [img imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+    UIImageRenderingMode mode = avatar ? UIImageRenderingModeAlwaysOriginal
+                                       : UIImageRenderingModeAlwaysOriginal;
+    if (CGSizeEqualToSize(img.size, CGSizeMake(24, 24)) && !avatar)
+        return [img imageWithRenderingMode:mode];
     UIGraphicsImageRenderer *renderer =
         [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(24, 24)];
     UIImage *out = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
         (void)ctx;
+        if (avatar) [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(0, 0, 24, 24)] addClip];
         CGSize sz = img.size;
-        if (avatar) {
-            [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(0, 0, 24, 24)] addClip];
-            CGFloat scale = (sz.width > 0 && sz.height > 0)
-                ? MIN(24.0 / sz.width, 24.0 / sz.height) : 1.0;
-            CGSize ds = CGSizeMake(sz.width * scale, sz.height * scale);
-            [img drawInRect:CGRectMake((24 - ds.width) / 2, (24 - ds.height) / 2, ds.width, ds.height)];
-        } else if (sz.width > 36 || sz.height > 36) {
-            // 异常大图（非 tab imageSet 口径）：回落整画布
-            // fit，防原生绘入把字形主体裁掉。
-            CGFloat scale = (sz.width > 0 && sz.height > 0)
-                ? MIN(24.0 / sz.width, 24.0 / sz.height) : 1.0;
-            CGSize ds = CGSizeMake(sz.width * scale, sz.height * scale);
-            [img drawInRect:CGRectMake((24 - ds.width) / 2, (24 - ds.height) / 2, ds.width, ds.height)];
-        } else {
-            // 原生尺寸绘入：偏移先按画布居中，再按墨迹外
-            // 接框逐轴修正——墨迹出界时最小位移拉回框内
-            // （原版靠不裁绘制容忍的溢出，栅格图里以保全
-            // 字形优先）；量不到墨迹时就用居中偏移。
-            CGFloat ox = (24 - sz.width) / 2, oy = (24 - sz.height) / 2;
-            CGRect ink;
-            if (ZPImageInkRect(img, &ink)) {
-                if (ink.origin.x + ox < 0) ox = -ink.origin.x;
-                if (ink.origin.x + ink.size.width + ox > 24)
-                    ox = 24 - ink.origin.x - ink.size.width;
-                if (ink.origin.y + oy < 0) oy = -ink.origin.y;
-                if (ink.origin.y + ink.size.height + oy > 24)
-                    oy = 24 - ink.origin.y - ink.size.height;
-            }
-            [img drawInRect:CGRectMake(ox, oy, sz.width, sz.height)];
-        }
+        CGFloat scale = (sz.width > 0 && sz.height > 0)
+            ? MIN(24.0 / sz.width, 24.0 / sz.height) : 1.0;
+        CGSize ds = CGSizeMake(sz.width * scale, sz.height * scale);
+        [img drawInRect:CGRectMake((24 - ds.width) / 2, (24 - ds.height) / 2, ds.width, ds.height)];
     }];
     [renderer release];
-    return [out imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+    return [out imageWithRenderingMode:mode];
 }
 
 // 自建离树 item 的翻态补帧：临时翻 themeSelected +
@@ -2396,7 +2142,7 @@ static void ZPSwapFlipCapture(UIView *bar, UIView *item, NSMutableDictionary *fc
     if ([item respondsToSelector:@selector(switchItemTheme)])
         ((void (*)(id, SEL))objc_msgSend)(item, @selector(switchItemTheme));
     BOOL av2 = NO;
-    UIImage *img2 = ZHItemIcon(item, &av2, NULL); // v4.12：换装不再回读 srcTint
+    UIImage *img2 = ZHItemIcon(item, &av2, NULL); // v4.14：换装不再回读 srcTint（同 v4.12 颜色修）
     if (img2) fc[curSel ? @"imgN" : @"imgS"] = img2;
     BOOL wantSel = ZHGetBool(ZHItemModel(item), @"selected", NO);
     if (ZHGetBool(item, @"themeSelected", !wantSel) != wantSel) {
@@ -2585,16 +2331,14 @@ static NSInteger ZPSwapSyncInner(UIView *bar, NSArray *models) {
         if (isSel) { if (!fontS) { fontS = lab.font; colS = lab.textColor; } }
         else       { if (!fontN) { fontN = lab.font; colN = lab.textColor; } }
         BOOL avatar = NO;
-        UIImage *cur = ZHItemIcon(item, &avatar, NULL); // v4.12：换装不再回读 srcTint
+        UIImage *cur = ZHItemIcon(item, &avatar, NULL); // v4.14：换装不再回读 srcTint（同 v4.12 颜色修）
         NSMutableDictionary *fc = ZPSwapFrameCacheEntry(ident);
         if (cur) fc[isSel ? @"imgS" : @"imgN"] = cur;
         fc[@"avatar"] = @(avatar);
         if (!fc[@"imgN"] || !fc[@"imgS"]) ZPSwapFlipCapture(bar, item, fc);
         BOOL isAvatar = [fc[@"avatar"] boolValue];
-        CGRect targetInk = CGRectZero;
-        BOOL hasTarget = ZPSwapTargetInkRect(ident, &targetInk);
-        UIImage *imgN = ZPSwapNormImage(fc[@"imgN"] ?: cur, isAvatar, targetInk, hasTarget);
-        UIImage *imgS = ZPSwapNormImage(fc[@"imgS"] ?: cur, isAvatar, targetInk, hasTarget);
+        UIImage *imgN = ZPSwapNormImage(fc[@"imgN"] ?: cur, isAvatar);
+        UIImage *imgS = ZPSwapNormImage(fc[@"imgS"] ?: cur, isAvatar);
         NSString *badgeText = ZHGetObj(model, @"badgeText");
         NSString *badge = nil;
         if ([badgeText isKindOfClass:[NSString class]] && badgeText.length > 0) {
@@ -3699,7 +3443,7 @@ static void ZPSignalInitOnce(void) {
         NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
         fmt.dateFormat = @"yyyy-MM-dd HH:mm:ss";
         gSignalSessionMark = [[NSString alloc] initWithFormat:
-            @"===== zhplugin v4.13 进程启动 %@ pid=%d =====",
+            @"===== zhplugin v4.14 进程启动 %@ pid=%d =====",
             [fmt stringFromDate:[NSDate date]], (int)getpid()];
         [fmt release];
         dispatch_async(gSignalFileQueue, ^{ ZPSignalFileBoot(); });
