@@ -545,6 +545,63 @@
 //     红点纵位 y+6 为口径推定（锚点横位有实帧、纵位待真
 //     机对照微调）。未真机实测前不称换装成立；回滚 = v4.4。
 //
+//   v4.8（2026-12-25，诊断版：只加日志、零行为变更）：v4.7 真机
+//     实测（用户 2026-12-25 13:25）：原生栏可拖、液态滑动成立；
+//     但点其他 tab 切页后底栏消失不回来——诊断回读：换装当班、
+//     保险丝 0、原生栏在树 hidden=1、原栏同样 hidden=1、路由
+//     计数 1/1（漏斗通、页已切）。静态定因（本轮，二进制逐项
+//     核完，结论分级）：
+//       【已验证】现行容器是 ZHExploreATabBarController 而非
+//         ZHInitialTabBarController——ZHTabBarNew 的 delegate
+//         选择器 tabBarNew:didSelect: 全二进制只有 Explore 一
+//         家实现（IMP 0x104d51af8）；v3.9 以来镜像设计依据的
+//         showTabBar: 漏斗是 Initial 的，Explore 是平行但不同
+//         的另一套：showTabBar:animated:（0x104ca44c0）先
+//         setTabBarScreenMode:0 再尾调 baseShowTabBar:
+//         animated:（0x104ca4500）；showTabBar:animated:mode:
+//         （0x104ca430c）同理。baseShow 的 hidden 写入只有两
+//         处：show 支路即时 setHidden:NO（0x104ca4604）；hide
+//         支路主体只切约束，setHidden:YES 在动画 completion
+//         block（0x104ca48a4、且 isFinished==YES 才写）。全控
+//         制器代码段（0x104ca3000–0x104ca9100）+ Swift 段扫
+//         setHidden:/showTabBar: 调用点，仅此两处与 willShow
+//         （0x104ca5424，只藏）/didShow（0x104ca5548，只显）
+//         两处调用；两者都先过 shouldHandleTabBarCallback-
+//         FromNavigationController:callback:（0x104ca5130：回
+//         调的 nav 必须 == 当前 tab 的 nav 才处理）。
+//       【已验证】切页链 switchToTab:（0x104ca4c38）/
+//         switchToViewController:fromViewController:
+//         （0x104ca3b00）/didClickTabBarItem:/tabBarNew:
+//         didSelect: 内无任何 hidden/show 调用；needHideTabBar:
+//         （0x104ca5984）只读目标 VC 的 hidesBottomBarWhenPushed
+//         与 needHideTabBarForTabBarController: 协议返回值，不
+//         读栏的在树状态——「原栏离树致 needHide 恒 YES」假说
+//         已证伪。show 信号也不存在绕开 setHidden: 的路径
+//         （Initial/Explore 均为 setHidden: 直写）。
+//       【已验证】我方自审：v4.7 对原栏 hidden 的写入只有
+//         ZHRestoreOriginalBar 的 NO（玻璃关路径）与保险丝放
+//         回的跟随值（本轮保险丝 0、未触发）；setHidden: 影子
+//         纯透传+记录；同步回路每轮直读原栏实值（无 latch）。
+//       【待验证】唯一未闭合的一环：第一次路由切页时到底哪
+//         个运行时事件调了 showTabBar:NO（或是否有枚举外的
+//         写入者）、以及之后 visiting 其他一级页为何无
+//         showTabBar:YES 跟随——属运行时时序问题（子 nav 出
+//         现时回调是否触发、动画 completion 与 isTabBarShown
+//         去重的竞态、kOperateInitialTabbarNotification 投递
+//         者），静态枚举已尽、定不了案。故本版只加日志：
+//         ①原栏 setHidden: 每次记时刻+新值+调用方返回地址符
+//         号化（dladdr+原始地址双记）；②Explore 的 showTabBar:
+//         animated:/showTabBar:animated:mode:/baseShowTabBar:
+//         animated: 每次记参数+调用前后 isTabBarShown 与原栏
+//         hidden 实值；③两个容器的 needHideTabBar: 记参数 VC
+//         类名+返回值+调用方；④Explore 的 shouldHandle 门记
+//         nav 类名+callback+返回值；⑤Initial 的 showTabBar:
+//         animated: 同样记（保险）。全部钩子纯透传（原 IMP 直
+//         调、返回值原样），日志走进程内环形缓冲（最近 400
+//         条），诊断导出时整表附在换装段之后。除日志与版本
+//         标识外与 v4.7 逐字一致，不修任何行为；定因后另出
+//         修复版。回滚 = v4.7（或 v4.4）。
+//
 //// 纯黑背景口径（本轮静态定案，详见 PATCH_NOTES v3 段）：
 //   知乎颜色总发色点是 ZHThemeManage（ZHCoreTheme）：
 //     +colorWithName:ignoreNight: 先把名字经 performSelector 解析成 ZHColorModel 单例
@@ -702,6 +759,7 @@ static BOOL ZHNavIsBuilt(UIView *bar); // 前置声明，定义在布局节（�
 static void ZHNavKickRetry(UIView *bar); // 前置声明，定义在布局节（安装段启动清扫用）
 static NSInteger ZPSwapSync(UIView *bar); // 前置声明，定义在换装节（v4.7：返回 当班/未就绪/已回滚）
 static void ZPAppendSwapDiag(NSMutableString *s, UIView *bar); // 前置声明，定义在换装节（v4.7）
+static void ZPAppendSignalDiag(NSMutableString *s); // 前置声明，定义在跟随节（v4.8：信号链日志导出）
 static void ZPSwapRemoveDots(UIView *bar); // 前置声明，定义在换装节（v4.7：红点浮层撤除，摘除节换保留时先用）
 static void ZPSwapApplyDotVisibility(UIView *bar); // 前置声明，定义在换装节（v4.7：setHidden: 钩子同轮重算红点显隐）
 static UIWindow *ZPKeyWindow(void); // 前置声明，定义在布局节（导航落位用）
@@ -2790,7 +2848,7 @@ static NSString *ZPBuildDiagnostics(void) {
          gThemeHookInstalled ? @"YES" : @"NO",
          ZPBlackEnabled() ? @"ON" : @"OFF", ZHGlassEnabled() ? @"ON" : @"OFF"];
     UIView *bar = [gLiveBars allObjects].firstObject;
-    if (!bar) { [s appendString:@"底栏: 尚无实例\n"]; ZPAppendBannerDiag(s); return s; }
+    if (!bar) { [s appendString:@"底栏: 尚无实例\n"]; ZPAppendSignalDiag(s); ZPAppendBannerDiag(s); return s; }
     [s appendFormat:@"底栏 %@ bounds=%@ frame=%@ bg=%@\n",
          NSStringFromClass(object_getClass(bar)), NSStringFromCGRect(bar.bounds),
          NSStringFromCGRect(bar.frame), ZPColorDesc(bar.backgroundColor)];
@@ -2811,6 +2869,7 @@ static NSString *ZPBuildDiagnostics(void) {
          UIAccessibilityIsInvertColorsEnabled() ? @"YES" : @"NO"];
     ZPAppendNavDiag(s, bar);
     ZPAppendSwapDiag(s, bar);
+    ZPAppendSignalDiag(s);
     ZPAppendBannerDiag(s);
 
     return s;
@@ -3031,9 +3090,72 @@ static void ZH_Bar_didMoveToWindow(UIView *self, SEL _cmd) {
 // 本插件自己对原栏的 hidden 写入只有 ZHRestoreOriginalBar 的
 // hidden=NO（玻璃关路径调用，此时 ZHGlassEnabled() 已为 NO，
 // 本钩子的对齐分支天然不触发，只留一条跟随记录，无副作用）。
+
+static IMP ZHSwap(Class cls, SEL sel, IMP newImp); // 前置声明（定义在安装节），v4.8 信号钩安装先用
+// ── v4.8 信号链日志（诊断专用：只记不改）──────────────────
+// 环形缓冲（最近 400 条，进程内、随诊断导出），每条带进程启
+// 动后秒数。记录点：原栏 setHidden: 每次调用（新值+调用方返
+// 回地址符号化）、两个容器的 showTabBar: 家族与 needHideTabBar:
+// （参数+返回值+调用前后实值）、Explore 的 shouldHandle 门。
+// 钩子全部纯透传：原 IMP 直调、返回值原样返回，日志写入只发
+// 生在调用前后，不改任何参数与时序语义。符号化用 dladdr（近
+// 符号名+偏移），取不到符号时记原始地址+按主程序基址重基的
+// VM 地址（基址口径 0x100000000，与反汇编地址可直接对照）。
+static NSMutableArray *gSignalLog = nil;
+static NSObject *gSignalLock = nil;
+static void ZPSignalInitOnce(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        gSignalLog = [[NSMutableArray alloc] init];
+        gSignalLock = [[NSObject alloc] init];
+    });
+}
+static void ZPSignalLog(NSString *line) {
+    ZPSignalInitOnce();
+    NSString *stamped = [NSString stringWithFormat:@"[%8.3fs] %@",
+        [NSProcessInfo processInfo].systemUptime, line];
+    @synchronized (gSignalLock) {
+        [gSignalLog addObject:stamped];
+        while (gSignalLog.count > 400) [gSignalLog removeObjectAtIndex:0];
+    }
+}
+static NSString *ZPSignalSym(void *addr) {
+    if (!addr) return @"?";
+    Dl_info info;
+    if (dladdr(addr, &info) && info.dli_fbase) {
+        unsigned long vm = (unsigned long)((char *)addr - (char *)info.dli_fbase)
+                         + 0x100000000UL;
+        if (info.dli_sname) {
+            return [NSString stringWithFormat:@"%s+0x%lx vm=0x%lx",
+                info.dli_sname,
+                (unsigned long)((char *)addr - (char *)info.dli_saddr), vm];
+        }
+        NSString *img = info.dli_fname ? [@(info.dli_fname) lastPathComponent] : @"?";
+        return [NSString stringWithFormat:@"%@ vm=0x%lx", img, vm];
+    }
+    return [NSString stringWithFormat:@"%p", addr];
+}
+static void ZPAppendSignalDiag(NSMutableString *s) {
+    ZPSignalInitOnce();
+    [s appendString:@"信号链日志（v4.8 诊断版：原栏显隐信号全记录，只记不改）:\n"];
+    NSArray *lines = nil;
+    @synchronized (gSignalLock) { lines = [[gSignalLog copy] autorelease]; }
+    if (!lines.count) { [s appendString:@"  （无记录）\n"]; return; }
+    for (NSString *l in lines) [s appendFormat:@"  %@\n", l];
+}
+// 容器钩子的实值小读：isTabBarShown 与 tabBar.hidden 都是纯
+// getter（静态已核为属性存取），日志前后各读一次对照去重。
+static BOOL ZPSignalIsShown(id ctl) {
+    return ((BOOL (*)(id, SEL))objc_msgSend)(ctl, @selector(isTabBarShown));
+}
+static int ZPSignalBarHidden(id ctl) {
+    UIView *b = ((id (*)(id, SEL))objc_msgSend)(ctl, @selector(tabBar));
+    return b ? (int)b.hidden : -1;
+}
 static IMP gOrigSetHidden = NULL;
 static IMP gSuperSetHidden = NULL;
 static void ZH_Bar_setHidden(UIView *self, SEL _cmd, BOOL hidden) {
+    void *sigCaller = __builtin_return_address(0); // v4.8：进门先存调用方返回地址（符号化在放行后做，不扰动原链）
     if (gOrigSetHidden) {
         ((void (*)(id, SEL, BOOL))gOrigSetHidden)(self, _cmd, hidden);
     } else if (gSuperSetHidden) {
@@ -3055,6 +3177,108 @@ static void ZH_Bar_setHidden(UIView *self, SEL _cmd, BOOL hidden) {
         ZPSwapApplyDotVisibility(self);
         ZHRequestApply(self); // 补一轮维护对账（幂等）
     }
+    // v4.8：放行与对齐全部做完才记日志（只记不改）。
+    ZPSignalLog([NSString stringWithFormat:@"原栏 setHidden:%d 调用方=%@",
+        (int)hidden, ZPSignalSym(sigCaller)]);
+}
+
+// ── v4.8 容器信号钩（纯透传 + 日志）───────────────────────
+// ZHExploreATabBarController（现行容器，静态已证）：showTabBar:
+// animated: / showTabBar:animated:mode: / baseShowTabBar:
+// animated: 记参数 + 调用前后 isTabBarShown 与原栏 hidden 实
+// 值；needHideTabBar: 记目标 VC 类名 + 返回值；shouldHandle 门
+// 记 nav 类名 + callback + 返回值。ZHInitialTabBarController
+// （另一容器）：showTabBar:animated: 与 needHideTabBar: 同记
+// （保险，两容器哪只在场都覆盖）。全部原 IMP 直调、返回值原
+// 样，签名逐个按二进制类型编码核过（见 findimps 输出）。
+static IMP gOrigExpShow = NULL, gOrigExpShowMode = NULL, gOrigExpBaseShow = NULL;
+static IMP gOrigExpNeedHide = NULL, gOrigExpGate = NULL;
+static IMP gOrigInitShow = NULL, gOrigInitNeedHide = NULL;
+static void ZH_Exp_showTabBar(id self, SEL _cmd, BOOL show, BOOL animated) {
+    void *caller = __builtin_return_address(0);
+    BOOL before = ZPSignalIsShown(self);
+    ((void (*)(id, SEL, BOOL, BOOL))gOrigExpShow)(self, _cmd, show, animated);
+    ZPSignalLog([NSString stringWithFormat:
+        @"Explore showTabBar:%d animated:%d isShown %d→%d 原栏hidden=%d 调用方=%@",
+        (int)show, (int)animated, (int)before, (int)ZPSignalIsShown(self),
+        ZPSignalBarHidden(self), ZPSignalSym(caller)]);
+}
+static void ZH_Exp_showTabBarMode(id self, SEL _cmd, BOOL show, BOOL animated, long mode) {
+    void *caller = __builtin_return_address(0);
+    BOOL before = ZPSignalIsShown(self);
+    ((void (*)(id, SEL, BOOL, BOOL, long))gOrigExpShowMode)(self, _cmd, show, animated, mode);
+    ZPSignalLog([NSString stringWithFormat:
+        @"Explore showTabBar:%d animated:%d mode:%ld isShown %d→%d 原栏hidden=%d 调用方=%@",
+        (int)show, (int)animated, mode, (int)before, (int)ZPSignalIsShown(self),
+        ZPSignalBarHidden(self), ZPSignalSym(caller)]);
+}
+static void ZH_Exp_baseShowTabBar(id self, SEL _cmd, BOOL show, BOOL animated) {
+    void *caller = __builtin_return_address(0);
+    BOOL before = ZPSignalIsShown(self);
+    int barBefore = ZPSignalBarHidden(self);
+    ((void (*)(id, SEL, BOOL, BOOL))gOrigExpBaseShow)(self, _cmd, show, animated);
+    ZPSignalLog([NSString stringWithFormat:
+        @"Explore baseShowTabBar:%d animated:%d isShown %d→%d 原栏hidden %d→%d 调用方=%@",
+        (int)show, (int)animated, (int)before, (int)ZPSignalIsShown(self),
+        barBefore, ZPSignalBarHidden(self), ZPSignalSym(caller)]);
+}
+static BOOL ZH_Exp_needHide(id self, SEL _cmd, id vc) {
+    void *caller = __builtin_return_address(0);
+    BOOL r = ((BOOL (*)(id, SEL, id))gOrigExpNeedHide)(self, _cmd, vc);
+    ZPSignalLog([NSString stringWithFormat:
+        @"Explore needHideTabBar: vc=%@ → %d 调用方=%@",
+        vc ? NSStringFromClass(object_getClass(vc)) : @"nil", (int)r,
+        ZPSignalSym(caller)]);
+    return r;
+}
+static BOOL ZH_Exp_gate(id self, SEL _cmd, id nav, SEL callback) {
+    void *caller = __builtin_return_address(0);
+    BOOL r = ((BOOL (*)(id, SEL, id, SEL))gOrigExpGate)(self, _cmd, nav, callback);
+    ZPSignalLog([NSString stringWithFormat:
+        @"Explore shouldHandle nav=%@ callback=%@ → %d 调用方=%@",
+        nav ? NSStringFromClass(object_getClass(nav)) : @"nil",
+        callback ? NSStringFromSelector(callback) : @"?", (int)r,
+        ZPSignalSym(caller)]);
+    return r;
+}
+static void ZH_Init_showTabBar(id self, SEL _cmd, BOOL show, BOOL animated) {
+    void *caller = __builtin_return_address(0);
+    BOOL before = ZPSignalIsShown(self);
+    ((void (*)(id, SEL, BOOL, BOOL))gOrigInitShow)(self, _cmd, show, animated);
+    ZPSignalLog([NSString stringWithFormat:
+        @"Initial showTabBar:%d animated:%d isShown %d→%d 原栏hidden=%d 调用方=%@",
+        (int)show, (int)animated, (int)before, (int)ZPSignalIsShown(self),
+        ZPSignalBarHidden(self), ZPSignalSym(caller)]);
+}
+static BOOL ZH_Init_needHide(id self, SEL _cmd, id vc) {
+    void *caller = __builtin_return_address(0);
+    BOOL r = ((BOOL (*)(id, SEL, id))gOrigInitNeedHide)(self, _cmd, vc);
+    ZPSignalLog([NSString stringWithFormat:
+        @"Initial needHideTabBar: vc=%@ → %d 调用方=%@",
+        vc ? NSStringFromClass(object_getClass(vc)) : @"nil", (int)r,
+        ZPSignalSym(caller)]);
+    return r;
+}
+static BOOL gSignalHooksInstalled = NO;
+static void ZPInstallSignalHooks(void) {
+    if (gSignalHooksInstalled) return;
+    Class expCls = NSClassFromString(@"ZHExploreATabBarController");
+    Class iniCls = NSClassFromString(@"ZHInitialTabBarController");
+    if (expCls) {
+        gOrigExpShow = ZHSwap(expCls, @selector(showTabBar:animated:), (IMP)ZH_Exp_showTabBar);
+        gOrigExpShowMode = ZHSwap(expCls, @selector(showTabBar:animated:mode:), (IMP)ZH_Exp_showTabBarMode);
+        gOrigExpBaseShow = ZHSwap(expCls, @selector(baseShowTabBar:animated:), (IMP)ZH_Exp_baseShowTabBar);
+        gOrigExpNeedHide = ZHSwap(expCls, @selector(needHideTabBar:), (IMP)ZH_Exp_needHide);
+        gOrigExpGate = ZHSwap(expCls, @selector(shouldHandleTabBarCallbackFromNavigationController:callback:), (IMP)ZH_Exp_gate);
+    }
+    if (iniCls) {
+        gOrigInitShow = ZHSwap(iniCls, @selector(showTabBar:animated:), (IMP)ZH_Init_showTabBar);
+        gOrigInitNeedHide = ZHSwap(iniCls, @selector(needHideTabBar:), (IMP)ZH_Init_needHide);
+    }
+    gSignalHooksInstalled = (gOrigExpShow != NULL && gOrigExpBaseShow != NULL);
+    NSLog(@"[zhplugin] install segment signal(v4.8): expShow=%p expMode=%p expBase=%p expNeed=%p expGate=%p initShow=%p initNeed=%p installed=%d",
+          gOrigExpShow, gOrigExpShowMode, gOrigExpBaseShow, gOrigExpNeedHide, gOrigExpGate,
+          gOrigInitShow, gOrigInitNeedHide, gSignalHooksInstalled);
 }
 
 #pragma mark - Hook（设置页）
@@ -3776,6 +4000,12 @@ static void ZPInstall(void) {
         NSLog(@"[zhplugin] install segment banner: OK");
     } @catch (NSException *e) {
         NSLog(@"[zhplugin] install segment banner: FAILED: %@", e);
+    }
+    @try {
+        ZPInstallSignalHooks();
+        NSLog(@"[zhplugin] install segment signal(v4.8): OK");
+    } @catch (NSException *e) {
+        NSLog(@"[zhplugin] install segment signal(v4.8): FAILED: %@", e);
     }
     ZHLaunchSweepStart(); // 冷启直达清扫（v3.1）：找栏 + 排 apply/重试，玻璃关时自跳过
 }
