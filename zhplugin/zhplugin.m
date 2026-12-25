@@ -647,6 +647,30 @@
 //     栏消失 → 杀知乎 → 重开 → 导出诊断，判读看「上一进
 //     程」段。换装/frame/对账/保险丝/横幅各段与 v4.9 一
 //     致。回滚 = v4.9（或 v4.4）。
+//   v4.11（2026-12-25，修复版：原生栏层级维护）：起因——
+//     v4.10 落盘日志实证：点「消息」（RN 页
+//     ZHRNNotificationViewController）后栏不可见，但死进
+//     程日志里到达时 needHide=0、show 正常落地、原栏
+//     hidden 全程 0、对账以「原栏已显」正确跳过、此后零
+//     藏事件直至进程被杀——知乎账上栏是显示的、用户眼里
+//     不在，猎场转我方。静态定因（已验证）：知乎切页时
+//     switchToViewController:fromViewController:
+//     （0x104ca3b00）把新子页视图 addSubview: 追加到控制
+//     器 view 顶层（0x104ca3bac、边缘钉满），switchToTab:
+//     （0x104ca4c38）随即 bringSubviewToFront:[self
+//     tabBar]（0x104ca4e34）把自家栏提回最前；原栏已被摘
+//     除、该提层对不在树的视图是 no-op，我方原生栏按原
+//     索引入树后无人提层，遂被后入的子页视图压住（RN 画
+//     布铺满到底故盖得住，原生页内容在栏区不涂满故无
+//     感；原生栏 alpha 无写入、窗口/frame 有诊断实证正
+//     常、重挂回原索引的被埋风险由本维护一并覆盖，逐个
+//     自审排除）。修法：ZPSwapSyncInner 每轮在入树后检
+//     查原生栏位次——其上有非我方红点的兄弟视图即
+//     bringSubviewToFront: 提回最前（红点由本函数后段
+//     ZPSwapSyncDots 再钉回其上），并经 ZPSignalLog 记一
+//     行落盘（压住者的类名供真机判读）。只动原生栏自身
+//     位次，不碰知乎任何视图与信号；其余与 v4.10 逐字
+//     一致。回滚 = v4.10（或 v4.4）。
 //
 //// 纯黑背景口径（本轮静态定案，详见 PATCH_NOTES v3 段）：
 //   知乎颜色总发色点是 ZHThemeManage（ZHCoreTheme）：
@@ -2352,6 +2376,35 @@ static NSInteger ZPSwapSyncInner(UIView *bar, NSArray *models) {
         if (at > parent.subviews.count) at = parent.subviews.count;
         [parent insertSubview:nb atIndex:at];
     }
+    // v4.11 层级维护（定因见文件头 v4.11 段）：知乎切页把
+    // 新子页视图追加到控制器 view 顶层后、本应由
+    // bringSubviewToFront:[self tabBar] 把栏提回最前，但
+    // 原栏已被摘除、该提层是 no-op，原生栏按原索引入树后
+    // 会被后入的子页视图压住（hidden=0 也看不见）。每轮
+    // 检查：原生栏其上若有非我方红点的兄弟视图，即把它
+    // 提回最前并记一行落盘（压住者类名）；红点不算压住
+    // 者——它们本就该在原生栏之上，且本函数后段
+    // ZPSwapSyncDots 会再把它们钉回原生栏之上。只动原生
+    // 栏自身位次，不碰知乎任何视图与信号。
+    if (nb.superview == parent) {
+        NSArray *subs = parent.subviews;
+        NSUInteger ni = [subs indexOfObjectIdenticalTo:nb];
+        if (ni != NSNotFound && ni + 1 < subs.count) {
+            NSArray *dotsNow = ZPSwapDotsForBar(bar,
+                                 (NSInteger)dotStates.count);
+            UIView *cover = nil;
+            for (NSUInteger i = subs.count; i-- > ni + 1;) {
+                UIView *v = subs[i];
+                if (![dotsNow containsObject:v]) { cover = v; break; }
+            }
+            if (cover) {
+                [parent bringSubviewToFront:nb];
+                ZPSignalLog([NSString stringWithFormat:
+                    @"提层: 原生栏被 %@ 压住，已提至最前",
+                    NSStringFromClass(object_getClass(cover))]);
+            }
+        }
+    }
 
     // items / appearance 重建只在签名变化时（模型集、主题、
     // 当前图、标题、角标、两态字体色任一变）；无变化零重建，
@@ -3372,7 +3425,7 @@ static void ZPSignalInitOnce(void) {
         NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
         fmt.dateFormat = @"yyyy-MM-dd HH:mm:ss";
         gSignalSessionMark = [[NSString alloc] initWithFormat:
-            @"===== zhplugin v4.10 进程启动 %@ pid=%d =====",
+            @"===== zhplugin v4.11 进程启动 %@ pid=%d =====",
             [fmt stringFromDate:[NSDate date]], (int)getpid()];
         [fmt release];
         dispatch_async(gSignalFileQueue, ^{ ZPSignalFileBoot(); });
