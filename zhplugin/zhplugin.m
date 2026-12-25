@@ -694,83 +694,27 @@
 //     v4.12 的 ZPImageInkRect/原生尺寸绘入与 v4.13 的
 //     连通域/目标表一概不带。层级维护/对账/保险丝/落
 //     盘与 v4.11 逐字一致。回滚 = v4.11（或 v4.4）。
-//
-//   v4.15（2026-12-25，试验版：原生栏去文字 + 图标撑
-//     最大）：基线 v4.14（真机定版），用户原话「把tab文
-//     字去掉，只留图标。然后撑到范围内的最大，先出一
-//     版效果试试」——效果试验、未定版。改动只有两件：
-//       ①去文字：换装原生 item 的 title 一律不设——构
-//         造点 initWithTitle: 恒传 nil（全源码内原生
-//         item 只有这一处写标题，grep 已核）；标题数据
-//         本身仍照旧抄取（只服务重建签名判据、不再落
-//         到 item 上），同步主循环/翻态补帧/主题翻转重
-//         建全经同一构造点、不存在第二条写回路；路由
-//         按下标经 models 取 model 直调漏斗、本就不依
-//         赖标题（静态已核）。appearance 的两态
-//         titleTextAttributes 保留原样（无标题时完全惰
-//         性、零渲染）。诊断「selected标题」改报
-//         selected 下标 + identifier（标题已不存在）。
-//       ②图标撑最大：ZPSwapNormImage 画布 24×24 →
-//         36×36pt，字形按墨迹定标——墨迹量测搬回
-//         v4.13 的 ZPImageInkRect（alpha>12 掩码做 8
-//         连通分量、剔除质量 < 最大分量 1% 的碎块，
-//         防 v4.12 被源图角部杂点拉偏的前科），等比缩
-//         放使墨迹长边 = 32pt、墨心钉画布中心，墨迹
-//         恒在画布内（32 < 36、四边至少留 2pt）；量
-//         测失败回落整图外接框同口径定标。渲染模式沿
-//         v4.14：两态图与头像一律 AlwaysOriginal、零
-//         tint；头像同链处理（按其墨迹定标、圆形裁剪
-//         改按绘入矩形内切）。红点浮层锚点沿现行逻辑
-//         未动（图标变大后纵横位待真机目视核对）；数
-//         字角标 badgeValue 照常。
-//     待真机验：系统槽位对 36pt 图的实际渲染尺寸（无
-//     静态证据表明会被二次缩放、亦无证据表明不会）、
-//     无裁边、透镜跟随与滑过变色、红点位置、深浅两
-//     态。其余（层级维护/对账/保险丝/落盘/横幅·气
-//     泡·胶囊各段/纯黑/设置）与 v4.14 逐字一致。回
-//     滚 = v4.14。
-//
-//   v5.2（2026-12-25，稳定基线恢复 + 呈现前预切换实
-//     验）：基线回到 v4.15 逐字形态——v5.1 的点评配方
-//     三件套（模板图/双 tint 同钉/同位重提交）整套剥
-//     离：同位重提交经 v5.1 真机证伪且尸检定案为帮凶
-//     （签名含现抓图指针 → 每点必全表重建，重提交与
-//     重建 1:1 耦合、又在点选后一 tick 透镜飞行途中
-//     执行，等于每点亲手打断系统定型、逼其在不同瞬
-//     时几何上重采样，大小遂每点重掷）；模板路径同规
-//     格喂入冷启渲染已与原图分岔（24.4 vs 32），且知
-//     乎两态同色、模板化无色可变。故图标喂入回到
-//     AlwaysOriginal、tint 通道不设、重提交整段删除。
-//     本版唯一新机制 = 呈现前预切换（待验证）：换装
-//     安装完成、items 首次喂入后的第一个成功同步轮
-//     末尾（状态已置当班后），进程内仅一次——若原生
-//     栏尚未呈现给用户（不在窗口内 / 窗口隐藏 / App
-//     仍在启动相位），经现行路由同一入口（原生栏
-//     delegate 的 tabBar:didSelectItem: 全套簿记）发
-//     两次漏斗调用：先切到过滤序下标 1（当前即 1 时
-//     切 0）、再切回当前 tab，全程与真点同链（漏斗
-//     didClickTabBarItem:model → 知乎 switchToTab:），
-//     意在把真人首点才触发的系统选中内容渲染定型提
-//     前到呈现前逼出，追求冷启第一眼即稳态 28.5、永
-//     不跳。区别于 v4.17 已失败的 item 级 selectedItem
-//     改写：那次只动栏自身选中属性、无 delegate/漏
-//     斗/页面切换；本版走的是控制器级真切换全程。
-//     可见性门：原生栏已在未隐藏窗口且 App 已激活
-//     （如会话中途在设置里开玻璃开关）→ 跳过并落盘，
-//     行为退回 v4.15 的首点跳变，绝不在用户眼前翻
-//     页。不可见性论证：执行点在安装轮内同步完成，
-//     执行时原生栏不在窗口内（或窗口未显/启动未完，
-//     用户所见仍是启动画面），中间页（目标 tab）虽被
-//     真建出来，但其视图状态从未进入一次对用户呈现
-//     的帧提交。收尾选中下标/原栏数据面/同步状态与
-//     未执行时一致（切回原 tab、路由记录终值 = 原下
-//     标）；对账回路按普通切换被排队两次，+0.45s 复
-//     查判据与切回后状态静态核过、无害（见
-//     PATCH_NOTES）。任一步异常即放弃并落盘、不重
-//     试；预切换结局（执行/跳过/放弃+原因）落盘信号
-//     链并进诊断。若本版真机仍跳：按约定封存跳变问
-//     题、不再另出新招，v4.15 形态即定版形态。回
-//     滚 = v4.15。
+//   v4.18（2026-12-25，修复版：v4.14 基线 + 「我的」
+//     取图优先级修复）：起因——v4.14 真机：冷启后拖
+//     动原生栏透镜盖到「我的」时其图标不变色，须先真
+//     点一次「我的」、之后再拖才变色；其余三格冷启即
+//     变色正常。静态定因（已验证）：取图函数
+//     ZHItemIcon 对每个 item 先抓 avatarImageView 的
+//     图、iconImageView 字形图排第二——只有「我的」
+//     带头像视图，故唯独它喂进原生栏的是头像管线位
+//     图；透镜滑过时的选中态重染只认字形来源，头像
+//     图只有放大/折射、没有变色。本版唯一功能改动：
+//     ZHItemIcon 改三段式——字形优先（iconImageView
+//     可见且有图先行、srcTint 同旧第二段带回）、头像
+//     兜底（字形缺位时才走头像路，即真人照片情形：
+//     照片在时 iconImageView 为空/隐藏、自动落回）、
+//     末段回落 iconImageView 原样（与旧回落一致）。
+//     签名与出参语义不变，各调用点未动。诊断换装块
+//     追加「取图来源」行（逐槽列字形/头像，取自换装
+//     主循环每轮记录的静态表）供真机判读。其余与
+//     v4.14 逐字一致（大小/颜色/层级维护/对账/保险
+//     丝/落盘/红点/横幅·气泡·胶囊/纯黑/设置全未
+//     动）。回滚 = v4.14。
 //
 //// 纯黑背景口径（本轮静态定案，详见 PATCH_NOTES v3 段）：
 //   知乎颜色总发色点是 ZHThemeManage（ZHCoreTheme）：
@@ -1440,19 +1384,38 @@ static void ZHNavSyncMadeItem(UIView *bar, UIView *item) {
         ((void (*)(id, SEL))objc_msgSend)(item, @selector(switchItemTheme));
 }
 
-// item 的有效图标：我的（More）优先 avatarImageView 的头像图（有
-// 图且未隐藏时），其余取 iconImageView 的当前图（选中/主题态由知
-// 乎自己换图，维护每轮同步即跟随）。srcTint 带回 iconImageView 的
-// tintColor（模板图标靠它上色，复制时一并带走）。
+// 取图来源记录（v4.18，诊断用）：换装主循环每轮按过滤序下标
+// 记本轮抓图来源（1=字形 iconImageView、2=头像
+// avatarImageView、0=未记录），诊断换装块「取图来源」行读它。
+static NSInteger gSwapIconSrc[16];
+
+// item 的有效图标（v4.18 改三段式：字形优先、头像兜底）：
+// 第一段 iconImageView 可见且有图先行（字形来源）；第二段
+// avatarImageView 可见且有图才走（头像来源）；第三段回落
+// iconImageView 的当前图（不论隐藏、可为 nil，与旧回落一
+// 致）。顺序的由来：v4.14 及以前是头像优先，而只有「我的」
+// 带头像视图，喂进原生栏的便恒是头像管线位图——透镜滑过
+// 时的选中态重染只认字形来源，头像图只有放大/折射、没有
+// 变色（冷启拖透镜到「我的」不变色、点一次才正常，其余三
+// 格无头像视图、走字形路冷启即变色）。字形优先后「我的」
+// 与其余三格同待遇；真人照片情形不受影响——照片在时
+// iconImageView 为空/隐藏，第一段不成立、自动落回头像路。
+// srcTint 只在字形路带回 iconImageView 的 tintColor（模板图
+// 标靠它上色，复制时一并带走）；选中/主题态由知乎自己换
+// 图，维护每轮同步即跟随。
 static UIImage *ZHItemIcon(UIView *item, BOOL *isAvatar, UIColor **srcTint) {
     *isAvatar = NO;
     if (srcTint) *srcTint = nil;
+    UIView *iv = ZHGetObj(item, @"iconImageView");
+    if ([iv isKindOfClass:[UIImageView class]] && !iv.hidden && ((UIImageView *)iv).image) {
+        if (srcTint) *srcTint = iv.tintColor;
+        return ((UIImageView *)iv).image;
+    }
     UIView *av = ZHGetObj(item, @"avatarImageView");
     if ([av isKindOfClass:[UIImageView class]] && !av.hidden && ((UIImageView *)av).image) {
         *isAvatar = YES;
         return ((UIImageView *)av).image;
     }
-    UIView *iv = ZHGetObj(item, @"iconImageView");
     if ([iv isKindOfClass:[UIImageView class]]) {
         if (srcTint) *srcTint = iv.tintColor;
         return ((UIImageView *)iv).image;
@@ -2176,151 +2139,34 @@ static NSMutableDictionary *ZPSwapFrameCacheEntry(NSInteger ident) {
     return e;
 }
 
-// 源图墨迹外接框（点坐标、原点左上）：把图绘进位图上
-// 下文，对 alpha>12 掩码做 8 连通分量标记，逐分量累计
-// alpha 质量与外接框，只保留质量 ≥ 最大分量 1% 的分量
-// （v4.13 改口径：v4.12 的原始外接框会被源图角部的孤
-// 立杂点撑大——真机四 tab 抓图右下角均有极淡杂点、原
-// 始框被撑到画布角，拉回分支随之误移整图、字形被
-// 裁；杂点自成微分量、整分量剔除，字形的描边/圆点等
-// 合法分量质量远在门槛上），墨迹框取保留分量外接框
-// 的并集。无墨迹/失败返回 NO。只在规格化（重建时）调
-// 用，84×84 量级扫描、成本可忽略。（v4.15 搬回：本函
-// 数与 v4.13 逐字一致，只作墨迹量测、不带 v4.13 的
-// identifier 目标表归一。）
-static BOOL ZPImageInkRect(UIImage *img, CGRect *outInk) {
-    CGImageRef cg = img.CGImage;
-    if (!cg) return NO;
-    size_t w = CGImageGetWidth(cg), h = CGImageGetHeight(cg);
-    if (!w || !h || w > 1024 || h > 1024) return NO;
-    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-    uint8_t *px = (uint8_t *)malloc((size_t)w * h * 4);
-    CGContextRef ctx = px ? CGBitmapContextCreate(px, w, h, 8, w * 4, cs,
-        kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big) : NULL;
-    BOOL ok = NO;
-    if (ctx) {
-        CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), cg);
-        CGContextRelease(ctx);
-        size_t n = w * h;
-        uint8_t *seen = (uint8_t *)calloc(n, 1);
-        size_t *stack = (size_t *)malloc(n * sizeof(size_t));
-        // 分量表（质量 + 缓冲区坐标外接框），按需扩容
-        size_t compCap = 64, compCnt = 0;
-        uint64_t *cMass = (uint64_t *)malloc(compCap * sizeof(uint64_t));
-        size_t *cBox = (size_t *)malloc(compCap * 4 * sizeof(size_t));
-        if (seen && stack && cMass && cBox) {
-            BOOL memFail = NO;
-            for (size_t sy = 0; sy < h && !memFail; sy++) {
-                for (size_t sx = 0; sx < w && !memFail; sx++) {
-                    size_t seed = sy * w + sx;
-                    if (seen[seed] || px[seed * 4 + 3] <= 12) continue;
-                    // 洪泛填充本分量（显式栈迭代）
-                    uint64_t mass = 0;
-                    size_t bx0 = sx, bx1 = sx, by0 = sy, by1 = sy, sp = 0;
-                    stack[sp++] = seed;
-                    seen[seed] = 1;
-                    while (sp > 0) {
-                        size_t cur = stack[--sp];
-                        size_t cx = cur % w, cy = cur / w;
-                        mass += px[cur * 4 + 3];
-                        if (cx < bx0) bx0 = cx;
-                        if (cx > bx1) bx1 = cx;
-                        if (cy < by0) by0 = cy;
-                        if (cy > by1) by1 = cy;
-                        for (int dy = -1; dy <= 1; dy++) {
-                            for (int dx = -1; dx <= 1; dx++) {
-                                if (!dx && !dy) continue;
-                                long nx = (long)cx + dx, ny = (long)cy + dy;
-                                if (nx < 0 || ny < 0 || nx >= (long)w || ny >= (long)h) continue;
-                                size_t ni = (size_t)ny * w + (size_t)nx;
-                                if (!seen[ni] && px[ni * 4 + 3] > 12) {
-                                    seen[ni] = 1;
-                                    stack[sp++] = ni;
-                                }
-                            }
-                        }
-                    }
-                    if (compCnt == compCap) {
-                        compCap *= 2;
-                        uint64_t *nm = (uint64_t *)realloc(cMass, compCap * sizeof(uint64_t));
-                        size_t *nb = (size_t *)realloc(cBox, compCap * 4 * sizeof(size_t));
-                        if (nm) cMass = nm;
-                        if (nb) cBox = nb;
-                        if (!nm || !nb) { compCnt = 0; memFail = YES; break; }
-                    }
-                    cMass[compCnt] = mass;
-                    cBox[compCnt * 4 + 0] = bx0;
-                    cBox[compCnt * 4 + 1] = by0;
-                    cBox[compCnt * 4 + 2] = bx1;
-                    cBox[compCnt * 4 + 3] = by1;
-                    compCnt++;
-                }
-            }
-            if (compCnt > 0) {
-                uint64_t maxMass = 0;
-                for (size_t i = 0; i < compCnt; i++)
-                    if (cMass[i] > maxMass) maxMass = cMass[i];
-                uint64_t thresh = maxMass / 100;
-                size_t x0 = w, x1 = 0, y0 = h, y1 = 0;
-                for (size_t i = 0; i < compCnt; i++) {
-                    if (cMass[i] < thresh) continue;
-                    if (cBox[i * 4 + 0] < x0) x0 = cBox[i * 4 + 0];
-                    if (cBox[i * 4 + 2] > x1) x1 = cBox[i * 4 + 2];
-                    if (cBox[i * 4 + 1] < y0) y0 = cBox[i * 4 + 1];
-                    if (cBox[i * 4 + 3] > y1) y1 = cBox[i * 4 + 3];
-                }
-                if (x1 >= x0 && y1 >= y0) {
-                    // 位图行序自下而上：y 翻回左上原点，再换算到点
-                    CGFloat sc = img.scale > 0 ? img.scale : 1;
-                    *outInk = CGRectMake(x0 / sc, (h - 1 - y1) / sc,
-                                         (x1 - x0 + 1) / sc, (y1 - y0 + 1) / sc);
-                    ok = YES;
-                }
-            }
-        }
-        if (seen) free(seen);
-        if (stack) free(stack);
-        if (cMass) free(cMass);
-        if (cBox) free(cBox);
-    }
-    if (px) free(px);
-    CGColorSpaceRelease(cs);
-    return ok;
-}
-
-// 换装图标规格化（v4.15 改口径：去文字后图标撑最大）：
-// 输出画布 36×36pt。定标按墨迹：以 ZPImageInkRect 实
-// 测墨迹框为准，等比缩放使墨迹长边 = 32pt、墨心钉画
-// 布正中——墨迹恒落在画布内（32 < 36、四边至少留
-// 2pt；源图的透明边距可被画布裁掉、字形本体不裁）。
-// 墨迹量测失败（无 CGImage/全透明/墨迹过小）回落整图
-// 外接框作墨迹、同口径定标。两态图一律 AlwaysOriginal
-// 直用原图（v4.14 颜色口径：原版两态差异由图片本体携
-// 带、全模块不写 tint）；头像同链（按其墨迹定标 + 圆
-// 形裁剪，裁剪椭圆改按绘入矩形内切）。系统槽位对
-// 36pt 图的实际渲染尺寸无静态证据、待真机截图量。
+// 换装图标规格化：24×24pt（模型 appearance.imageSize 24 口
+// 径，不沿用自建按钮的 28）。两态图一律 AlwaysOriginal 直
+// 用原图（v4.14 颜色口径，同 v4.12 修法①：原版两态差异由
+// 图片本体携带、全模块不写 tint，v4.11 的 AlwaysTemplate
+// + iconColor 染色会把选中染蓝）；头像同为
+// AlwaysOriginal + 圆形裁剪（补回原图层圆角观感）。尺寸
+// 已合且非头像时零拷贝、只改渲染模式。画布尺寸与 fit 缩
+// 放链为 v4.11 逐字口径（大小不变，本函数本体仅渲染模式
+// 一处与 v4.11 不同）。
 static UIImage *ZPSwapNormImage(UIImage *img, BOOL avatar) {
     if (!img) return nil;
-    CGRect ink;
-    if (!ZPImageInkRect(img, &ink) || ink.size.width < 2 || ink.size.height < 2)
-        ink = CGRectMake(0, 0, img.size.width, img.size.height);
-    CGFloat inkLong = MAX(ink.size.width, ink.size.height);
-    if (inkLong <= 0) // 退化图（零尺寸）：原样改渲染模式返回，不进渲染器
-        return [img imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
-    CGFloat s = 32.0 / inkLong;
-    CGSize ds = CGSizeMake(img.size.width * s, img.size.height * s);
-    CGFloat dx = 18.0 - (ink.origin.x + ink.size.width / 2) * s;
-    CGFloat dy = 18.0 - (ink.origin.y + ink.size.height / 2) * s;
-    CGRect draw = CGRectMake(dx, dy, ds.width, ds.height);
+    UIImageRenderingMode mode = avatar ? UIImageRenderingModeAlwaysOriginal
+                                       : UIImageRenderingModeAlwaysOriginal;
+    if (CGSizeEqualToSize(img.size, CGSizeMake(24, 24)) && !avatar)
+        return [img imageWithRenderingMode:mode];
     UIGraphicsImageRenderer *renderer =
-        [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(36, 36)];
+        [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(24, 24)];
     UIImage *out = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
         (void)ctx;
-        if (avatar) [[UIBezierPath bezierPathWithOvalInRect:draw] addClip];
-        [img drawInRect:draw];
+        if (avatar) [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(0, 0, 24, 24)] addClip];
+        CGSize sz = img.size;
+        CGFloat scale = (sz.width > 0 && sz.height > 0)
+            ? MIN(24.0 / sz.width, 24.0 / sz.height) : 1.0;
+        CGSize ds = CGSizeMake(sz.width * scale, sz.height * scale);
+        [img drawInRect:CGRectMake((24 - ds.width) / 2, (24 - ds.height) / 2, ds.width, ds.height)];
     }];
     [renderer release];
-    return [out imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+    return [out imageWithRenderingMode:mode];
 }
 
 // 自建离树 item 的翻态补帧：临时翻 themeSelected +
@@ -2482,64 +2328,6 @@ static void ZPSwapSyncDots(UIView *bar, UITabBar *nativeBar,
     ZPSwapApplyDotVisibility(bar);
 }
 
-// 呈现前预切换（v5.2 实验，机制与不可见性论证见文件头
-// v5.2 段）：换装第一个成功同步轮末尾、状态已置当班后
-// 调用，进程内仅一次（执行/跳过/放弃都置位、绝不重
-// 试）。经原生栏 delegate 的 tabBar:didSelectItem: 同一
-// 入口发两次路由（→ 漏斗 didClickTabBarItem:model →
-// 知乎 switchToTab: 全程），先切到过滤序下标 1（当前
-// 即 1 时切 0）、再切回当前下标；不直调原生栏
-// selectedItem（那是 v4.17 已失败的 item 级路子）。可
-// 见性门：原生栏已在未隐藏窗口且 App 已激活 = 已呈现
-// 给用户 → 跳过并落盘，行为退回 v4.15 首点跳变。
-static BOOL gSwapPreSwitchDone = NO;
-static NSString *gSwapPreSwitchNote = nil; // 诊断用结局（字面量、进程级长存）
-static void ZPSwapPreSwitch(UIView *bar, UITabBar *nb, NSArray *models,
-                            NSInteger sel) {
-    if (gSwapPreSwitchDone) return;
-    gSwapPreSwitchDone = YES;
-    NSInteger n = (NSInteger)models.count;
-    if (!nb || n < 2 || sel < 0 || sel >= n ||
-        (NSInteger)nb.items.count != n) {
-        gSwapPreSwitchNote = @"已放弃（数据面不齐）";
-        ZPSignalLog(@"预切换: 已放弃 原因=数据面不齐");
-        return;
-    }
-    if (nb.window && !nb.window.hidden &&
-        [UIApplication sharedApplication].applicationState ==
-            UIApplicationStateActive) {
-        gSwapPreSwitchNote = @"已跳过（已可见）";
-        ZPSignalLog(@"预切换: 已跳过 原因=已可见");
-        return;
-    }
-    NSInteger target = (sel == 1) ? 0 : 1;
-    ZHPluginHandler *handler = ZPHandler();
-    @try {
-        [handler tabBar:nb didSelectItem:nb.items[target]];
-    } @catch (NSException *e) {
-        gSwapPreSwitchNote = @"已放弃（切出异常）";
-        ZPSignalLog([NSString stringWithFormat:
-            @"预切换: 已放弃 原因=切出异常 %@", e.name ?: @"-"]);
-        return;
-    }
-    // 切回无条件执行：切出已调用漏斗，无论其内部是否真
-    // 切换成功，切回都是把状态领回原 tab 的正规路由；
-    // 若切出被知乎拦截未切换，切回等价于对当前 tab 的
-    // 一次重路由，冷启首屏未呈现、无可见副作用。
-    @try {
-        [handler tabBar:nb didSelectItem:nb.items[sel]];
-    } @catch (NSException *e) {
-        gSwapPreSwitchNote = @"已执行（切回异常）";
-        ZPSignalLog([NSString stringWithFormat:
-            @"预切换: 已执行 切回异常 %@", e.name ?: @"-"]);
-        return;
-    }
-    gSwapPreSwitchNote = @"已执行";
-    ZPSignalLog([NSString stringWithFormat:
-        @"预切换: 已执行 目标=%ld 路径=漏斗全程",
-        (long)ZHModelIdentifier(models[target])]);
-}
-
 // 换装同步主体（状态已置构建中后调用）。失败分两级：槽位未
 // 记录（冷启竞态）回未就绪、不作判决；数据已到却建不起来
 // （item 视图取不到 / 重建后 items 数不符）回硬失败、入口跳
@@ -2584,6 +2372,7 @@ static NSInteger ZPSwapSyncInner(UIView *bar, NSArray *models) {
         else       { if (!fontN) { fontN = lab.font; colN = lab.textColor; } }
         BOOL avatar = NO;
         UIImage *cur = ZHItemIcon(item, &avatar, NULL); // v4.14：换装不再回读 srcTint（同 v4.12 颜色修）
+        if (i < 16) gSwapIconSrc[i] = avatar ? 2 : 1; // v4.18：取图来源记录（诊断「取图来源」行读它）
         NSMutableDictionary *fc = ZPSwapFrameCacheEntry(ident);
         if (cur) fc[isSel ? @"imgS" : @"imgN"] = cur;
         fc[@"avatar"] = @(avatar);
@@ -2687,7 +2476,7 @@ static NSInteger ZPSwapSyncInner(UIView *bar, NSArray *models) {
     if (![sig isEqualToString:lastSig] || nb.items.count != (NSUInteger)n) {
         NSMutableArray *items = [NSMutableArray array];
         for (NSInteger i = 0; i < n; i++) {
-            UITabBarItem *ti = [[UITabBarItem alloc] initWithTitle:nil // v4.15：去文字，只留图标（titles 只服务签名判据、不再落 item）
+            UITabBarItem *ti = [[UITabBarItem alloc] initWithTitle:titles[i]
                 image:([imgNs[i] isKindOfClass:[UIImage class]] ? imgNs[i] : nil)
                 selectedImage:([imgSs[i] isKindOfClass:[UIImage class]] ? imgSs[i] : nil)];
             ti.badgeValue = [badges[i] isKindOfClass:[NSString class]] ? badges[i] : nil;
@@ -2770,10 +2559,6 @@ static NSInteger ZPSwapSyncInner(UIView *bar, NSArray *models) {
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     ZPSwapSyncDots(bar, nb, dotStates, dotColors);
     ZPSwapSetState(bar, ZPSwapLive);
-    // v5.2：呈现前预切换（进程内仅一次，函数内自门控；
-    // 置于状态当班后——路由同轮的对账排队等簿记与真点
-    // 全同，不特判压制）。
-    ZPSwapPreSwitch(bar, nb, models, sel);
     return ZPResLive;
 }
 
@@ -2976,8 +2761,6 @@ static void ZPAppendSwapDiag(NSMutableString *s, UIView *bar) {
     [s appendFormat:@"  状态=%@ 保险丝触发次数=%lu 最近原因=%@ 落盘关态=%@\n",
          stName, fc ? (unsigned long)fc.unsignedLongValue : 0UL, reason ?: @"-",
          ZPSwapFuseOffPersisted() ? @"ON" : @"OFF"];
-    [s appendFormat:@"  本版构成（v5.2）: v4.15 基线 + 呈现前预切换实验 预切换=%@\n",
-         gSwapPreSwitchNote ?: @"未触发"];
     UITabBar *nb = objc_getAssociatedObject(bar, &kNavProbeKey);
     if (!nb) { [s appendString:@"  原生栏: 未创建\n"]; return; }
     [s appendFormat:@"  原生栏 在树=%@ frame=%@ hidden=%d 可交互=%@（应 YES） delegate=%@ 属主控制器=%@\n",
@@ -3004,13 +2787,17 @@ static void ZPAppendSwapDiag(NSMutableString *s, UIView *bar) {
     [s appendFormat:@"  透镜合成 _UITabBarItemPlatterView=%@ _UILiquidLensView=%@\n",
          hasPlatter ? @"在" : @"不在", hasLens ? @"在" : @"不在"];
     NSInteger selIdx = nb.selectedItem ? (NSInteger)[nb.items indexOfObjectIdenticalTo:nb.selectedItem] : -1;
-    // v4.15：item 已无标题，选中项改报下标 + identifier（models 与 items 同序）
-    NSArray *dModels = objc_getAssociatedObject(bar, &kNavModelsKey);
-    NSInteger selIdent = (selIdx >= 0 && dModels &&
-                          selIdx < (NSInteger)dModels.count)
-        ? ZHModelIdentifier(dModels[selIdx]) : -1;
-    [s appendFormat:@"  items=%lu selected下标=%ld selected标识=%ld\n",
-         (unsigned long)nb.items.count, (long)selIdx, (long)selIdent];
+    [s appendFormat:@"  items=%lu selected下标=%ld selected标题=%@\n",
+         (unsigned long)nb.items.count, (long)selIdx,
+         nb.selectedItem ? (nb.selectedItem.title ?: @"-") : @"-"];
+    // v4.18 取图来源：换装主循环每轮记录的逐槽来源（字形/头像）
+    [s appendString:@"  取图来源:"];
+    for (NSUInteger i = 0; i < nb.items.count && i < 16; i++) {
+        NSString *t = nb.items[i].title;
+        [s appendFormat:@" %@=%@", t ?: @"-",
+             gSwapIconSrc[i] == 2 ? @"头像" : gSwapIconSrc[i] == 1 ? @"字形" : @"未记录"];
+    }
+    [s appendString:@"\n"];
     NSNumber *dc = objc_getAssociatedObject(bar, &kNavSwapDidSelKey);
     NSNumber *rc = objc_getAssociatedObject(bar, &kNavSwapRouteKey);
     [s appendFormat:@"  路由 didSelectItem回调=%lu 漏斗直调=%lu\n",
@@ -3705,7 +3492,7 @@ static void ZPSignalInitOnce(void) {
         NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
         fmt.dateFormat = @"yyyy-MM-dd HH:mm:ss";
         gSignalSessionMark = [[NSString alloc] initWithFormat:
-            @"===== zhplugin v5.2 进程启动 %@ pid=%d =====",
+            @"===== zhplugin v4.18 进程启动 %@ pid=%d =====",
             [fmt stringFromDate:[NSDate date]], (int)getpid()];
         [fmt release];
         dispatch_async(gSignalFileQueue, ^{ ZPSignalFileBoot(); });
