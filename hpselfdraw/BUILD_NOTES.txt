@@ -6,3 +6,5 @@ HPSelfDraw build notes
 - run #4 (5d6a3bb2, v0.2): GitHub runner acquisition failed again (hosted runner capacity / internal error), no results pushed. This update retriggers the workflow; source unchanged (md5 56daa0c1e2db3720adb9cc676360ec79).
 
 retrigger v0.4 build (run produced no result >30min, presumed runner-acquisition failure) 2026-12-25
+
+retrigger v0.6 build (run produced no result >30min, presumed runner-acquisition failure) 2026-12-25
