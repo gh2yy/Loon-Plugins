@@ -1,6 +1,36 @@
-// HPSelfDraw-v0.8.m — 换栏实验 v0.8：重建再换装 + 标题色取虎扑原色 + 逐实例提前藏栏（v125 戳版专用）
+// HPSelfDraw-v0.9.m — 换栏实验 v0.9：安装即藏 + 再换装临时填充（消开场/深浅切换的原栏闪现）（v125 戳版专用）
 // 目标：虎扑 8.1.9 v125 包（SDK 戳 26.0、v41 基线、无任何玻璃插件）。
-// 本版 = v0.7 全量逻辑 + 以下四处增量（v0.7 真机日志 + 深色截图双实证驱动，其余一字不动）：
+// 本版 = v0.8 全量逻辑 + 以下三处增量（v0.8 真机已验证其余全通：胶囊稳定、
+//   标题色正确、深色再换装成立；唯一遗留缺陷 = 开场与深浅切换时原栏仍闪现）：
+//   A) 安装即藏：v0.8 在自建栏第一次 layoutSubviews 才藏、且换装要等按钮
+//      数据到位，栏被 KVC 装上（createTabBar 内 setValue:forKeyPath:
+//      @"tabBar"）后到藏/换之间有一段上屏窗口。本版在「安装」这一刻就藏：
+//      钩容器 setTabBar:（运行时查自有+继承方法表确认存在与签名才装，钩内
+//      先调 orig、再验接收者确为已知容器类、且装入的是自建栏且非当班栏
+//      才藏并立即戳状态机）；钩自建栏 didMoveToWindow 作第二层（自有表
+//      没有就用 class_addMethod 只在本类上加影子方法，orig = 继承到的
+//      UIView 实现，绝不动 UIView 的方法表）；v0.8 的 layout 藏栏保留为
+//      最后一层。三层都只经 HSDHideBar 一个写点藏栏。
+//      我们自己的 KVC 写（换装装 stock 栏、保险丝装回自建栏）用
+//      gSelfInstall 计数围栏，钩子见围栏一律收手——尤其保险丝装回若被
+//      安装钩误藏，用户会当场没底栏，这是本版头号防线。
+//   B) 再换装临时填充（周期 ≥2）：重建被察觉时不再回相位 1 等新栏数据
+//      轮次——若持有上一周期「确认填充」时留存的快照（标题/两态图/两态
+//      色，逐个 retain），当场就换装并先按快照填 item、刷快照色（记
+//      RESWAP provisional），新栏从第一帧起就是胶囊形态、没有等数据的
+//      空窗；新栏自己的按钮数据到位后再按新栏数据确认填充（via=
+//      reswap-confirm，重刷标题色并更新快照）。本周期保险丝在确认填充
+//      之后跑；确认等满 10s 仍不来（数据轮次实测约 0.5s，留 20 倍余量；
+//      35s 是相位 1 的放弃预算、不是保险丝的等待口径），就对临时填充跑
+//      保险丝并记明这个选择——保险丝查的是 item 的实时状态（标题/图在
+//      不在 + stock 栏 items 非空），临时填充伪造不了。首周期无快照，
+//      沿 v0.8 相位 1 等数据。
+//   C) 闪现记账：逐周期记一行 FLASH——安装被察觉（钩子或轮询，先到为
+//      准、按栏指针记账）、藏栏、换装三个时刻，installToHide /
+//      installToSwap 以毫秒计，src 标明安装是被钩子还是轮询先看到的；
+//      周期以放弃/失败收场时 installToSwap=n/a。下一轮真机直接读数判
+//      闪现窗口还剩多少。
+// 本版基线 = v0.8 全量逻辑（换栏实验 v0.8：重建再换装 + 标题色取虎扑原色 + 逐实例提前藏栏）：
 //   A) 重建再换装（修 v0.7 遗留问题 2、4）：v0.7 真机定案——切深浅时虎扑把
 //      整栏拆掉重建、新自建栏直接装回成现任 tabBar（日志 REVERTED-BY-OTHER
 //      实录，新栏指针 ≠ 换出的旧栏），v0.7 当场全停，深色便跑回自建栏。
@@ -56,7 +86,7 @@ static BOOL gWritePending = NO;
 static NSString *HSDocPath(void) {
     NSArray *dirs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
     NSString *base = dirs.count ? dirs[0] : NSTemporaryDirectory();
-    return [base stringByAppendingPathComponent:@"HPSelfDraw-v0.8-log.txt"];
+    return [base stringByAppendingPathComponent:@"HPSelfDraw-v0.9-log.txt"];
 }
 
 static void HSDWriteFileNow(void) {
@@ -465,6 +495,55 @@ static int gCycle = 0;                       // 已开启的换装周期数（�
 static double gPhase1Start = -1;             // 本周期进入相位 1 的时刻（放弃判据逐周期计时，不再用全局 35s）
 static double gRebuildTimes[16];             // 历次「检测到重建」的时刻（快速重建熔断判据）
 static int gRebuildCount = 0;
+// v0.9 新增状态：自写围栏 + 再换装临时填充 + 快照 + 闪现记账
+static int gSelfInstall = 0;                 // >0 表示正处在我们自己的 tabBar KVC 写里（换装装 stock / 保险丝装回）：安装/窗口钩子见此一律收手
+static BOOL gAwaitConfirm = NO;              // 临时填充周期：stock 栏已按快照上岗，等新栏数据到位做确认填充
+static double gConfirmStart = -1;            // 临时填充换装时刻（确认等待起点；10s 未确认则对临时填充跑保险丝）
+static NSArray *gSnapTitles = nil;           // retained：上一确认填充的标题快照（逐周期在确认填充时整表替换）
+static NSArray *gSnapImgN = nil;             // retained：上一确认填充的普通图快照（已缩 28pt 的成品图；缺图位为 NSNull）
+static NSArray *gSnapImgH = nil;             // retained：上一确认填充的选中图快照（同上）
+static UIColor *gSnapColorN = nil;           // retained：上一确认填充成功刷上的 normal 标题色
+static UIColor *gSnapColorH = nil;           // retained：上一确认填充成功刷上的 highlight 标题色
+static UITabBar *gFlashBar = nil;            // assign：当前 FLASH 记账属于哪条自建栏（按指针换账，新栏指针一变即开新账）
+static double gFlashInstallT = -1;           // 该栏被察觉为「已安装」的时刻（钩子或轮询，先到为准）
+static double gFlashHideT = -1;              // 该栏被我们藏掉的时刻
+static char gFlashSrc[16] = "";              // 安装察觉来源："hook" / "poll"
+
+#pragma mark - v0.9 闪现记账（安装/藏/换装三时刻，按栏指针记账）
+// 安装时刻 = 钩子（setTabBar: / didMoveToWindow）或轮询（相位 1 首见 /
+// 再换装察觉）先看到这条新栏的那一刻；同一条栏只记第一次（gFlashBar 换
+// 指针才开新账）。藏时刻由 HSDHideBar 回填（定义在藏栏一节，故此处只声明
+// 记账函数、由其调用）。FLASH 行在周期收场（换装成功/放弃/失败）时由
+// HSDLogFlashForBar 汇总输出。
+
+static void HSDFlashNoteInstall(UITabBar *bar, const char *src) {
+    if (!bar) return;
+    if (gFlashBar == bar) return; // 同一条栏：第一次察觉已记账，后续不覆盖
+    gFlashBar = bar;
+    gFlashInstallT = HSDElapsed();
+    gFlashHideT = -1;
+    strncpy(gFlashSrc, src ? src : "?", sizeof(gFlashSrc) - 1);
+    gFlashSrc[sizeof(gFlashSrc) - 1] = '\0';
+}
+
+static void HSDFlashNoteHide(UITabBar *bar) {
+    if (bar && gFlashBar == bar && gFlashHideT < 0) gFlashHideT = HSDElapsed();
+}
+
+static void HSDLogFlashForBar(UITabBar *bar, BOOL swapped) {
+    if (bar && gFlashBar == bar && gFlashInstallT >= 0) {
+        NSString *ith = (gFlashHideT >= 0)
+            ? [NSString stringWithFormat:@"%d", (int)((gFlashHideT - gFlashInstallT) * 1000.0)]
+            : @"n/a";
+        NSString *its = swapped
+            ? [NSString stringWithFormat:@"%d", (int)((gSwapElapsed - gFlashInstallT) * 1000.0)]
+            : @"n/a";
+        HSDLog(@"FLASH cycle=%d installToHide=%@ installToSwap=%@ src=%s",
+               gCycle, ith, its, gFlashSrc);
+    } else {
+        HSDLog(@"FLASH cycle=%d installToHide=n/a installToSwap=n/a src=none", gCycle);
+    }
+}
 
 #pragma mark - 只读观测 2：二楼动画对自建栏的 setTabbrHidden:
 // RECON2 定案：二楼转场动画器经 msgSend 对自建栏调此方法藏栏（二级页之外的
@@ -562,6 +641,7 @@ static void HSDHideBar(UITabBar *bar, const char *via) {
     if (!bar) return;
     BOOL tracked = HSDHiddenSetContains(bar);
     bar.hidden = YES;
+    HSDFlashNoteHide(bar); // v0.9：闪现记账回填藏时刻（仅当记账正属于这条栏时生效）
     if (!tracked) {
         HSDHiddenSetAdd(bar);
         HSDLog(@"HIDE customBar bar=%p via=%s", (void *)bar, via);
@@ -624,6 +704,121 @@ static void HSDInstallBarLayoutHide(void) {
         return;
     }
     gOrigBarLayout = HSDSwap(gSwiftBarCls, sel, (IMP)HSD_BarLayoutSubviews, 2, "bar-layout-hide");
+}
+
+#pragma mark - v0.9 安装即藏（第一层 setTabBar: / 第二层 didMoveToWindow；layout 藏是第三层）
+// 动机（v0.8 真机实证）：栏经 KVC 装上后到第一次 layout 之间已能上屏，
+// layout 藏再快也留一帧以上的窗口。本节把藏的时机提到「安装」本身：
+//   第一层：容器 setTabBar: —— KVC 装栏必经之路（若运行时有此方法）。
+//     安装时逐级查容器类的自有+继承方法表定位定义类，签名须 v@:@
+//     （argc=3、参数为对象、返回 void）才装；钩内先原样调 orig，再验：
+//     接收者须是已知容器类（钩子若装在 UITabBarController 的方法上，
+//     全应用的标签控制器都会路过，非容器类一律放行不动）、装入的须是
+//     自建栏、非当班栏、不在我们自己的 KVC 写围栏内（gSelfInstall）、
+//     换装仍武装——全过才经 HSDHideBar 藏掉并 HSDPoke 立即戳状态机。
+//   第二层：自建栏 didMoveToWindow —— 进窗口即藏。自有表里有定义就
+//     正常换 IMP；没有就用 class_addMethod 只在自建栏类上加一个影子
+//     方法（orig 取继承到的 UIView 实现），绝不动 UIView 的方法表。
+//     加不上（运行时拒绝）就记日志跳过，靠第一/三层兜底。
+// 两层都只记账（FLASH 安装时刻）+ 经 HSDHideBar 藏 + 戳状态机，
+// hidden 写点仍只有 HSDHideBar / HSDUnhideBar 两处（见审计）。
+
+static IMP gOrigSetTabBar = NULL;
+static BOOL gSetTabBarHookInstalled = NO;
+
+static void HSD_ContainerSetTabBar(id self, SEL _cmd, UITabBar *bar) {
+    if (gOrigSetTabBar) ((void (*)(id, SEL, UITabBar *))gOrigSetTabBar)(self, _cmd, bar);
+    if (!bar || !gSwiftBarCls || ![bar isKindOfClass:gSwiftBarCls]) return; // 装入的不是自建栏（比如我们的 stock 栏）
+    if (!gContainerCls || ![self isKindOfClass:gContainerCls]) return;     // 非已知容器类：不归我们管
+    if (gSelfInstall > 0) return;                                          // 我们自己的 KVC 写（保险丝装回等）：收手
+    if (!HSDSwapsArmed()) return;
+    if (bar == gDoNotHide) return;                                         // 当班栏（装回/放弃后上岗）：不许藏
+    HSDFlashNoteInstall(bar, "hook");
+    if (!HSDHiddenSetContains(bar)) {
+        HSDHideBar(bar, "setTabBar: install");
+        HSDLog(@"INSTALL hide bar=%p", (void *)bar);
+    }
+    HSDPoke(); // 异步戳状态机：不重入当前 KVC 调用栈
+}
+
+static void HSDInstallSetTabBarHook(void) {
+    if (gSetTabBarHookInstalled) return;
+    if (!gContainerCls) return;
+    gSetTabBarHookInstalled = YES;
+    SEL sel = NSSelectorFromString(@"setTabBar:");
+    // 逐级查自有方法表定位定义类（容器类自身 → … → UITabBarController 一带）。
+    Class defCls = nil;
+    for (Class c = gContainerCls; c && c != [NSObject class]; c = class_getSuperclass(c)) {
+        if (HSDDirectMethod(c, sel)) { defCls = c; break; }
+    }
+    if (!defCls) {
+        HSDLog(@"INSTALL hook skipped: setTabBar: not found in container class chain (KVC likely writes the ivar directly); relying on window/layout hide layers");
+        return;
+    }
+    Method m = class_getInstanceMethod(defCls, sel);
+    unsigned argc = method_getNumberOfArguments(m);
+    char *at = (argc >= 3) ? method_copyArgumentType(m, 2) : NULL;
+    int acls = at ? HSDClassifyType(at) : 2;
+    char *rt = method_copyReturnType(m);
+    const char *enc = method_getTypeEncoding(m);
+    HSDLog(@"INSTALL setTabBar: defined on %@ types=%s argc=%u argClass=%d ret=%s",
+           NSStringFromClass(defCls), enc ? enc : "?", argc, acls, rt ? rt : "?");
+    BOOL sigOK = (argc == 3 && acls == 1 && rt && strcmp(rt, "v") == 0);
+    if (at) free(at);
+    if (rt) free(rt);
+    if (!sigOK) {
+        HSDLog(@"INSTALL hook skipped: setTabBar: signature mismatch (need v@:@)");
+        return;
+    }
+    gOrigSetTabBar = HSDSwap(defCls, sel, (IMP)HSD_ContainerSetTabBar, 3, "install-settabbar");
+    if (gOrigSetTabBar) HSDLog(@"INSTALL hook ready: setTabBar: on %@", NSStringFromClass(defCls));
+    else HSDLog(@"INSTALL hook FAILED: setTabBar: swap returned nil orig");
+}
+
+static IMP gOrigBarWindow = NULL;
+static BOOL gBarWindowHookInstalled = NO;
+
+static void HSD_BarDidMoveToWindow(id self, SEL _cmd) {
+    if (gOrigBarWindow) ((void (*)(id, SEL))gOrigBarWindow)(self, _cmd);
+    UITabBar *bar = (UITabBar *)self;
+    if (!bar.window) return;                    // 离窗不管，只管进窗
+    if (gSelfInstall > 0) return;               // 我们自己的 KVC 写途中：收手
+    if (!HSDSwapsArmed()) return;
+    if (bar == gDoNotHide) return;              // 当班栏收手
+    if (HSDHiddenSetContains(bar)) return;      // 已藏过：逐实例一次性
+    HSDFlashNoteInstall(bar, "hook");
+    HSDHideBar(bar, "didMoveToWindow");
+    HSDLog(@"WINDOW hide bar=%p", (void *)bar);
+    HSDPoke();
+}
+
+static void HSDInstallBarWindowHook(void) {
+    if (gBarWindowHookInstalled) return;
+    if (!gSwiftBarCls) return;
+    gBarWindowHookInstalled = YES;
+    SEL sel = @selector(didMoveToWindow);
+    if (HSDDirectMethod(gSwiftBarCls, sel)) {
+        // 自有表里有定义：常规换 IMP（HSDSwap 内含 argc=2 校验）。
+        gOrigBarWindow = HSDSwap(gSwiftBarCls, sel, (IMP)HSD_BarDidMoveToWindow, 2, "bar-window-hide");
+        if (gOrigBarWindow) HSDLog(@"WINDOW hook ready: didMoveToWindow (own method) on %@", NSStringFromClass(gSwiftBarCls));
+        return;
+    }
+    // 自有表没有：取继承到的实现作 orig，用 class_addMethod 只在自建栏类上
+    // 加影子方法遮蔽它——作用域仅限自建栏实例，UIView 方法表一字不动。
+    Method inh = class_getInstanceMethod(gSwiftBarCls, sel);
+    if (!inh) { HSDLog(@"WINDOW hook skipped: didMoveToWindow not found at all"); return; }
+    unsigned argc = method_getNumberOfArguments(inh);
+    const char *enc = method_getTypeEncoding(inh);
+    HSDLog(@"WINDOW didMoveToWindow inherited types=%s argc=%u (no own method; trying shadow-add)", enc ? enc : "?", argc);
+    if (argc != 2 || !enc) { HSDLog(@"WINDOW hook skipped: inherited signature mismatch (need v16@0:8)"); return; }
+    gOrigBarWindow = method_getImplementation(inh);
+    BOOL added = class_addMethod(gSwiftBarCls, sel, (IMP)HSD_BarDidMoveToWindow, enc);
+    if (!added) {
+        gOrigBarWindow = NULL;
+        HSDLog(@"WINDOW hook FAILED: class_addMethod rejected on %@; relying on install/layout hide layers", NSStringFromClass(gSwiftBarCls));
+        return;
+    }
+    HSDLog(@"WINDOW hook ready: didMoveToWindow (shadow-added) on %@", NSStringFromClass(gSwiftBarCls));
 }
 
 // 把集合里残留的旧版 HSDUnhideCustomBar 定义清掉：v0.8 的实现已移至
@@ -694,6 +889,7 @@ static UIViewController *HSDFindContainer(void) {
 #pragma mark - 填 item（数据从自建按钮读，图缩到 28x28pt）
 
 static void HSDApplyColors(void); // 前置声明：实现在填充一节之后（v0.8 标题色）
+static void HSDApplyColorsWithColors(UIColor *normalColor, UIColor *selectedColor, BOOL capture, const char *via); // 前置声明：临时填充刷快照色用
 
 // 源图是 144x144px@1x（=144pt），不缩直接塞进 item 会撑爆；统一缩到 28x28pt、
 // 按屏幕 scale 出图，渲染模式钉 AlwaysOriginal——颜色由图本身携带，与自建按钮一致。
@@ -717,12 +913,17 @@ static void *gLastImgPtr[16];
 static void *gLastSelPtr[16];
 
 // 按按钮顺序把 title/两态图填进各子 VC 的 tabBarItem；返回填充成功的个数。
+// v0.9：一次完整填充（个个有标题有图）即把标题/两态图整表留存为快照
+//（SNAPSHOT），供下一周期再换装的临时填充使用；不完整的填充不覆盖旧快照。
 static NSInteger HSDFillItems(NSString *via) {
     NSArray *vcs = gContainer.viewControllers;
     NSArray *btns = HSDSortedButtons(gCustomBar);
     NSUInteger n = MIN(vcs.count, btns.count);
     if (n > 16) n = 16;
     NSInteger filled = 0;
+    NSMutableArray *capT = [NSMutableArray array];
+    NSMutableArray *capN = [NSMutableArray array];
+    NSMutableArray *capH = [NSMutableArray array];
     for (NSUInteger i = 0; i < n; i++) {
         UIViewController *vc = vcs[i];
         UITabBarItem *item = vc.tabBarItem;
@@ -740,6 +941,9 @@ static NSInteger HSDFillItems(NSString *via) {
             if (rN) item.image = rN;
             if (rH) item.selectedImage = rH;
         }
+        [capT addObject:title ? title : @""];
+        [capN addObject:rN ? (id)rN : (id)[NSNull null]];
+        [capH addObject:rH ? (id)rH : (id)[NSNull null]];
         HSDLog(@"ITEM idx=%lu title=%@ img=%d selImg=%d via=%@ imgPtrChanged=%d",
                (unsigned long)i, title ? title : @"(nil)", rN ? 1 : 0, rH ? 1 : 0, via, ptrChanged ? 1 : 0);
         if (title.length && rN) filled++;
@@ -747,7 +951,52 @@ static NSInteger HSDFillItems(NSString *via) {
     gFillTotal = (NSInteger)n;
     gFilledCount = filled;
     HSDLog(@"ITEM fill done via=%@ filled=%ld of %lu", via, (long)filled, (unsigned long)n);
+    if (filled == (NSInteger)n && n > 0) {
+        // 完整填充才更新快照：copy 出不可变表并由全局持有（MRC：copy 即 +1，
+        // 旧表先 release）。图是 HSDResize28 的成品、标题是不可变串，数组
+        // retain 住元素即足够跨周期存活（源按钮属上一周期自建栏，可能已释放）。
+        [gSnapTitles release]; gSnapTitles = [capT copy];
+        [gSnapImgN release];   gSnapImgN = [capN copy];
+        [gSnapImgH release];   gSnapImgH = [capH copy];
+        HSDLog(@"SNAPSHOT captured items=%lu (provisional source for next reswap cycle)", (unsigned long)n);
+    }
     HSDApplyColors(); // v0.8：每次填充后按当前自建栏数据刷标题色（定义见下一节，内部自带在岗校验）
+    return filled;
+}
+
+// v0.9 临时填充：再换装周期不等新栏数据，先用上一周期的快照把 item 填上、
+// 刷快照色，让新 stock 栏从第一帧起就是完整的胶囊形态。本函数只读快照、
+// 绝不覆盖快照（覆盖只发生在 HSDFillItems 的完整填充处）；gFillTotal /
+// gFilledCount 按临时填充的实绩记账，供确认超时后保险丝按同一口径判读。
+static NSInteger HSDFillProvisional(void) {
+    NSArray *vcs = gContainer.viewControllers;
+    NSUInteger n = MIN(vcs.count, gSnapTitles.count);
+    if (n > 16) n = 16;
+    NSInteger filled = 0;
+    for (NSUInteger i = 0; i < n; i++) {
+        UITabBarItem *item = [(UIViewController *)vcs[i] tabBarItem];
+        NSString *t = (NSString *)gSnapTitles[i];
+        id oN = (i < gSnapImgN.count) ? gSnapImgN[i] : nil;
+        id oH = (i < gSnapImgH.count) ? gSnapImgH[i] : nil;
+        UIImage *rN = [oN isKindOfClass:[UIImage class]] ? (UIImage *)oN : nil;
+        UIImage *rH = [oH isKindOfClass:[UIImage class]] ? (UIImage *)oH : nil;
+        if (item) {
+            if (t.length) item.title = t;
+            if (rN) item.image = rN;
+            if (rH) item.selectedImage = rH;
+        }
+        HSDLog(@"ITEM idx=%lu title=%@ img=%d selImg=%d via=provisional imgPtrChanged=0",
+               (unsigned long)i, t ? t : @"(nil)", rN ? 1 : 0, rH ? 1 : 0);
+        if (t.length && rN) filled++;
+    }
+    gFillTotal = (NSInteger)n;
+    gFilledCount = filled;
+    HSDLog(@"ITEM fill done via=provisional filled=%ld of %lu", (long)filled, (unsigned long)n);
+    if (gSnapColorN && gSnapColorH) {
+        HSDApplyColorsWithColors(gSnapColorN, gSnapColorH, NO, "provisional");
+    } else {
+        HSDLog(@"COLORS skip: no snapshot colors for provisional fill");
+    }
     return filled;
 }
 
@@ -807,6 +1056,42 @@ static BOOL HSDConfigLayoutAppearance(id layoutAppearance, UIColor *normalColor,
     return a && b;
 }
 
+// v0.9 拆分：真正干活的是 WithColors（给定两色 → 建外观 → 只刷标题色）。
+// capture=YES 时把这两色留存为快照色（仅 live 路径用：颜色来自当周期自建栏
+// 按钮的实时数据、且外观赋值成功才留存）；临时填充以 capture=NO 刷快照色，
+// 不反写快照。在岗校验在此处统一把关：stock 栏不在岗一律不写。
+static void HSDApplyColorsWithColors(UIColor *normalColor, UIColor *selectedColor, BOOL capture, const char *via) {
+    if (!gStockBar || !gContainer || gContainer.tabBar != gStockBar) return;
+    if (!normalColor || !selectedColor) {
+        HSDLog(@"COLORS skip via=%s: nil color normal=%d selected=%d (never guess)",
+               via, normalColor ? 1 : 0, selectedColor ? 1 : 0);
+        return;
+    }
+    Class appCls = NSClassFromString(@"UITabBarAppearance");
+    if (!appCls) { HSDLog(@"COLORS skip via=%s: UITabBarAppearance class missing", via); return; }
+    id appearance = [[appCls alloc] init];
+    BOOL ok = HSDConfigLayoutAppearance(HPGetObj(appearance, @"stackedLayoutAppearance"), normalColor, selectedColor)
+           && HSDConfigLayoutAppearance(HPGetObj(appearance, @"inlineLayoutAppearance"), normalColor, selectedColor)
+           && HSDConfigLayoutAppearance(HPGetObj(appearance, @"compactInlineLayoutAppearance"), normalColor, selectedColor);
+    if (!ok) {
+        HSDLog(@"COLORS skip via=%s: layout appearance chain incomplete; nothing assigned", via);
+        [appearance release];
+        return;
+    }
+    // 只写我们自己新建的 stock 栏；两处共用同一实例（同一份标题色配置）。
+    gStockBar.standardAppearance = appearance;
+    gStockBar.scrollEdgeAppearance = appearance;
+    gStockBar.tintColor = selectedColor;
+    HSDLog(@"COLORS normal=%@ selected=%@ via=%s", HSDColorDesc(normalColor), HSDColorDesc(selectedColor), via);
+    [appearance release];
+    if (capture) {
+        [gSnapColorN release]; gSnapColorN = [normalColor retain];
+        [gSnapColorH release]; gSnapColorH = [selectedColor retain];
+    }
+}
+
+// live 路径：从当前周期自建栏按钮读两色（idx 0 为准、其余核对），再转调
+// WithColors 并留存快照色。每次 HSDFillItems 后调用，入口自带在岗校验。
 static void HSDApplyColors(void) {
     if (!gStockBar || !gContainer || gContainer.tabBar != gStockBar || !gCustomBar) return;
     NSArray *btns = HSDSortedButtons(gCustomBar);
@@ -826,28 +1111,16 @@ static void HSDApplyColors(void) {
                    (unsigned long)i, HSDColorDesc(n), HSDColorDesc(h));
         }
     }
-    Class appCls = NSClassFromString(@"UITabBarAppearance");
-    if (!appCls) { HSDLog(@"COLORS skip: UITabBarAppearance class missing"); return; }
-    id appearance = [[appCls alloc] init];
-    BOOL ok = HSDConfigLayoutAppearance(HPGetObj(appearance, @"stackedLayoutAppearance"), normalColor, selectedColor)
-           && HSDConfigLayoutAppearance(HPGetObj(appearance, @"inlineLayoutAppearance"), normalColor, selectedColor)
-           && HSDConfigLayoutAppearance(HPGetObj(appearance, @"compactInlineLayoutAppearance"), normalColor, selectedColor);
-    if (!ok) {
-        HSDLog(@"COLORS skip: layout appearance chain incomplete; nothing assigned");
-        [appearance release];
-        return;
-    }
-    // 只写我们自己新建的 stock 栏；两处共用同一实例（同一份标题色配置）。
-    gStockBar.standardAppearance = appearance;
-    gStockBar.scrollEdgeAppearance = appearance;
-    gStockBar.tintColor = selectedColor;
-    HSDLog(@"COLORS normal=%@ selected=%@", HSDColorDesc(normalColor), HSDColorDesc(selectedColor));
-    [appearance release];
+    HSDApplyColorsWithColors(normalColor, selectedColor, YES, "live");
 }
 
 #pragma mark - 换装（候选 A：同一条 KVC 通道二次换装）
+// v0.9：填充方式参数化——provisional=NO 走实时数据填充（首周期/相位 1）；
+// provisional=YES 走快照临时填充（再换装周期，见 HSDHandleReplacement）。
+// KVC 写全程抬 gSelfInstall 围栏：setTabBar: 安装钩在围栏内一律收手，
+// 不许把我们自己装上的栏（尤其保险丝装回的自建栏）误判成虎扑新装的栏。
 
-static BOOL HSDDoSwap(void) {
+static BOOL HSDDoSwapWithFill(BOOL provisional) {
     UITabBar *custom = gContainer.tabBar;
     CGRect f = custom.frame;
     HSDLog(@"SWAP start cycle=%d customBar=%p frame=%@", gCycle, (void *)custom, HSDFrameDesc(f));
@@ -862,8 +1135,10 @@ static BOOL HSDDoSwap(void) {
     Class stockCls = NSClassFromString(@"UITabBar");
     UITabBar *stock = [[stockCls alloc] initWithFrame:f];
     BOOL threw = NO;
+    gSelfInstall++;
     @try { [gContainer setValue:stock forKey:@"tabBar"]; }
     @catch (NSException *e) { threw = YES; HSDLog(@"SWAP KVC exception: %@", e); }
+    gSelfInstall--;
     if (threw || gContainer.tabBar != stock) {
         HSDLog(@"SWAP FAILED currentTabBar=%p class=%@ (stock was %p)",
                (void *)gContainer.tabBar, NSStringFromClass([gContainer.tabBar class]), (void *)stock);
@@ -883,8 +1158,14 @@ static BOOL HSDDoSwap(void) {
     HSDLog(@"SEL index=%ld (at swap)", (long)gLastSel);
     if (gContainer.traitCollection) gLastStyle = (NSInteger)gContainer.traitCollection.userInterfaceStyle;
     gLastTraitCheck = gSwapElapsed;
-    HSDFillItems(@"swap");
+    if (provisional) HSDFillProvisional();
+    else HSDFillItems(@"swap");
+    HSDLogFlashForBar(custom, YES); // v0.9：本周期闪现记账汇总（安装→藏→换装）
     return YES;
+}
+
+static BOOL HSDDoSwap(void) {
+    return HSDDoSwapWithFill(NO);
 }
 
 #pragma mark - 保险丝（每周期换装 +2s 检查一次；数据不过关即装回本周期自建栏并转看守）
@@ -922,10 +1203,12 @@ static void HSDRunFuse(void) {
            fillOK ? 1 : 0, (unsigned long)stockItems, HSDFrameDesc(f), classic ? 1 : 0, scr.width, scr.height);
     if (!fillOK) {
         BOOL restored = NO;
+        gSelfInstall++; // v0.9：装回是我们的写，setTabBar: 钩子见围栏收手（防误藏当班栏）
         @try {
             [gContainer setValue:gCustomBar forKey:@"tabBar"];
             restored = (gContainer.tabBar == gCustomBar);
         } @catch (NSException *e) { HSDLog(@"FUSE restore exception: %@", e); }
+        gSelfInstall--;
         HSDLog(@"FUSE RESTORED cycle=%d reason=fill frame=%@ restored=%d (custom bar back in charge; watching for rebuild)",
                gCycle, HSDFrameDesc(f), restored ? 1 : 0);
         HSDUnhideCustomBar(gCustomBar, "fuse restored"); // 自建栏重新上岗：把提前藏写回去
@@ -948,6 +1231,7 @@ static void HSDRunFuse(void) {
 // 两条熔断都先把新栏写回可见、登记 gDoNotHide，再转相位 4，绝不抢栏成环。
 
 static void HSDHandleReplacement(void) {
+    gAwaitConfirm = NO; // v0.9：任何换人处理都先终结上一周期的确认等待（新周期按需重新置位）
     UITabBar *cur = gContainer.tabBar;
     UITabBar *known = gStockBar ? gCustomBar : gInChargeCustom;
     BOOL isCustom = (cur && gSwiftBarCls && [cur isKindOfClass:gSwiftBarCls]);
@@ -984,7 +1268,23 @@ static void HSDHandleReplacement(void) {
         gDoNotHide = nil;              // 新栏在本周期内该被藏（钩子可能已先藏并记账）
         gPhase1Start = now;
         gWaitLogCounter = 0;
-        gPhase = 1;                    // 回相位 1：等新栏自己的按钮数据到位后换装
+        HSDFlashNoteInstall(cur, "poll"); // 钩子没先看到这条栏时，安装时刻以察觉 tick 为准（已记账则不覆盖）
+        if (gSnapTitles.count > 0) {
+            // v0.9 临时填充路径：不等新栏数据，当场换装 + 快照填充，新栏
+            // 没有「原栏形态」的空窗；本周期保险丝推迟到确认填充之后
+            // （或确认超时后对临时填充执行），由相位 2 的确认等待块负责。
+            if (!HSDHiddenSetContains(cur)) HSDHideBar(cur, "reswap provisional");
+            if (HSDDoSwapWithFill(YES)) {
+                gAwaitConfirm = YES;
+                gConfirmStart = gSwapElapsed;
+                gPhase = 2;
+                HSDLog(@"RESWAP provisional cycle=%d (snapshot fill in place; awaiting confirmed fill from new bar)", gCycle);
+            } else {
+                gPhase = 4; // 换装动作失败：HSDDoSwapWithFill 内已写回 hidden 并记 FLASH；转只读观测
+            }
+        } else {
+            gPhase = 1;                    // 无快照可用（首周期确认填充未成形）：沿 v0.8 回相位 1 等新栏数据
+        }
         return;
     }
     // 不是新自建栏：旧栏被装回、或换成了别的类——不抢，转只读观测。
@@ -1041,6 +1341,7 @@ static void HSDTickBody(void) {
         if (isCustom && cur != gDoNotHide && !HSDHiddenSetContains(cur)) {
             HSDHideBar(cur, "container poll fallback");
         }
+        if (isCustom) HSDFlashNoteInstall(cur, "poll"); // v0.9：钩子没先记账时，安装时刻以轮询首见为准（已记账不覆盖）
         NSArray *btns = isCustom ? HSDSortedButtons(cur) : nil;
         NSUInteger need = vcs.count;
         NSMutableString *mask = [NSMutableString string];
@@ -1050,6 +1351,7 @@ static void HSDTickBody(void) {
             if (HSDDoSwap()) {
                 gPhase = 2;
             } else {
+                HSDLogFlashForBar(cur, NO); // v0.9：失败收场也汇总一行（installToSwap=n/a）
                 gPhase = 4; // 换装动作本身失败：已在 HSDDoSwap 内写回 hidden；转只读观测，不重试、不循环
             }
             return;
@@ -1063,6 +1365,7 @@ static void HSDTickBody(void) {
             HSDLog(@"SWAP ABORTED cycle=%d preconditions unmet after 35s in phase: tabBarClass=%@ vcs=%lu btns=%lu readyMask=%@",
                    gCycle, cur ? NSStringFromClass([cur class]) : @"(nil)",
                    (unsigned long)need, (unsigned long)btns.count, mask);
+            HSDLogFlashForBar(isCustom ? cur : nil, NO); // v0.9：放弃收场汇总（installToSwap=n/a）
             HSDUnhideCustomBar(isCustom ? cur : nil, "swap aborted"); // 放弃换装：自建栏继续当班，写回可见
             if (isCustom) gDoNotHide = cur;
             gPhase = 5; // 放弃换装，仅保留 SEL 轮询与类级观测钩子
@@ -1089,21 +1392,46 @@ static void HSDTickBody(void) {
                            gStockBar.superview ? NSStringFromClass([gStockBar.superview class]) : @"(nil)");
                 }
                 HSDPollTree(now); // 子视图几何实录（0.5s/20s 窗，变化才记；窗口逐周期以 gSwapElapsed 起算）
-                // 深浅翻转重填：本周期换装后 60s 内、每约 1s 查一次容器 trait。
-                // （虎扑切深浅通常整栏重建、走再换装路径；此路兜底无重建的翻转。）
                 double sinceSwap = now - gSwapElapsed;
-                if (sinceSwap < 60.0 && (now - gLastTraitCheck) >= 1.0) {
-                    gLastTraitCheck = now;
-                    NSInteger style = (NSInteger)gContainer.traitCollection.userInterfaceStyle;
-                    if (gLastStyle >= 0 && style != gLastStyle) {
-                        HSDLog(@"TRAIT style=%ld -> %ld; refilling items", (long)gLastStyle, (long)style);
-                        gLastStyle = style;
-                        HSDFillItems(@"trait");
-                    } else {
-                        gLastStyle = style;
+                if (gAwaitConfirm) {
+                    // v0.9 临时填充周期的确认等待：每 tick 查新栏（gCustomBar
+                    // 已在换装时换成本周期新栏）自己的按钮数据是否到位。
+                    // 到位 → 确认填充（via=reswap-confirm，按新栏数据重填 +
+                    // 重刷标题色 + 更新快照），随即跑本周期保险丝；10s 仍不
+                    // 到位 → 记明选择、对临时填充跑保险丝（保险丝查 item
+                    // 实时状态，临时填充伪造不了，见审计）。确认等待期间
+                    // trait 重填让路：新栏数据就绪判据本身就覆盖外观翻转
+                    // 带来的数据更新，避免半成品数据先落进 item。
+                    NSArray *btns = HSDSortedButtons(gCustomBar);
+                    NSUInteger need = gContainer.viewControllers.count;
+                    NSMutableString *mask = [NSMutableString string];
+                    BOOL dataReady = (need > 0 && btns.count >= need && HSDButtonsReady(btns, need, mask));
+                    if (dataReady) {
+                        HSDFillItems(@"reswap-confirm");
+                        gAwaitConfirm = NO;
+                        HSDLog(@"RESWAP confirm cycle=%d new-bar data ready (readyMask=%@); confirmed fill applied, running fuse", gCycle, mask);
+                        if (!gFuseDone) HSDRunFuse();
+                    } else if ((now - gConfirmStart) > 10.0) {
+                        gAwaitConfirm = NO;
+                        HSDLog(@"RESWAP confirm timeout cycle=%d after 10s (readyMask=%@); running fuse on provisional fill", gCycle, mask);
+                        if (!gFuseDone) HSDRunFuse();
                     }
+                } else {
+                    // 深浅翻转重填：本周期换装后 60s 内、每约 1s 查一次容器 trait。
+                    // （虎扑切深浅通常整栏重建、走再换装路径；此路兜底无重建的翻转。）
+                    if (sinceSwap < 60.0 && (now - gLastTraitCheck) >= 1.0) {
+                        gLastTraitCheck = now;
+                        NSInteger style = (NSInteger)gContainer.traitCollection.userInterfaceStyle;
+                        if (gLastStyle >= 0 && style != gLastStyle) {
+                            HSDLog(@"TRAIT style=%ld -> %ld; refilling items", (long)gLastStyle, (long)style);
+                            gLastStyle = style;
+                            HSDFillItems(@"trait");
+                        } else {
+                            gLastStyle = style;
+                        }
+                    }
+                    if (!gFuseDone && sinceSwap >= 2.0) HSDRunFuse();
                 }
-                if (!gFuseDone && sinceSwap >= 2.0) HSDRunFuse();
             }
         } else {
             // 看守子状态（保险丝装回后）：自建栏在岗，只看当班栏指针变没变。
@@ -1150,7 +1478,7 @@ static void HSDInstall(void) {
     if (!gLog) {
         gLog = [[NSMutableString alloc] init];
         gStart = [[NSDate alloc] init];
-        HSDLog(@"HPSelfDraw-v0.8 swap-experiment install start");
+        HSDLog(@"HPSelfDraw-v0.9 swap-experiment install start");
     }
     if (!gSwiftBarCls) gSwiftBarCls = HPFindClass(@"_TtC4HPUI10HPUITabBar", @"HPUITabBar", @[@"Button", @"Config"]);
     if (!gSwiftBtnCls) gSwiftBtnCls = HPFindClass(@"_TtC4HPUI16HPUITabBarButton", @"HPUITabBarButton", @[]);
@@ -1158,6 +1486,8 @@ static void HSDInstall(void) {
     if (gContainerCls) HSDInstallTrio();
     if (gSwiftBarCls) HSDInstallTabbr();
     if (gSwiftBarCls) HSDInstallBarLayoutHide();
+    if (gContainerCls) HSDInstallSetTabBarHook(); // v0.9 第一层：安装即藏
+    if (gSwiftBarCls) HSDInstallBarWindowHook();  // v0.9 第二层：进窗即藏
 
     // 回前台时重挂导出按钮（key window 可能已换）
     static BOOL obsAdded = NO;
@@ -1170,9 +1500,10 @@ static void HSDInstall(void) {
 
     if (!gInstalled && gSwiftBarCls && gContainerCls) {
         gInstalled = YES;
-        HSDLog(@"install done: barCls=%@ containerCls=%@ trioEntries=%d tabbrOrig=%p barLayoutOrig=%p",
+        HSDLog(@"install done: barCls=%@ containerCls=%@ trioEntries=%d tabbrOrig=%p barLayoutOrig=%p setTabBarOrig=%p barWindowOrig=%p",
                NSStringFromClass(gSwiftBarCls), NSStringFromClass(gContainerCls),
-               gTrioCount, (void *)gOrigTabbr, (void *)gOrigBarLayout);
+               gTrioCount, (void *)gOrigTabbr, (void *)gOrigBarLayout,
+               (void *)gOrigSetTabBar, (void *)gOrigBarWindow);
     }
 }
 
