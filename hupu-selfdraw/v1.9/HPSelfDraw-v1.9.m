@@ -1,0 +1,941 @@
+// HPSelfDraw-v1.9.m — 喂数版（feed-only）：底层补丁路线的数据面（v125 戳版 + 主程序 4 字节 NOP 专用）
+// v1.9 增量（对 v1.4 的唯一改动，试验版：原生滚动最小化，见
+//   scrollhide-recon/RECON.md 与文内「滚动最小化」节）：在容器捕获口
+//   HSDEnsureContainer（每次填充尝试必经、即既有触发点）顺带守卫式设置
+//   容器 tabBarMinimizeBehavior = onScrollDown——纯运行时动态调用
+//   （NSSelectorFromString + objc_msgSend，本文件以 16.5 SDK 构建、无
+//   链接期符号）；枚举原始值按头文件惯例取 2（automatic=0 / never=1 /
+//   onScrollDown=2 / onScrollUp=3），写入后回读校验，回读不符即静默放弃
+//   并置回 automatic(0)，失败累计 3 次永久停试。已达标后每次调用只做
+//   一次回读比对（幂等、无写）。无新增调度点、无日志、无定时器；
+//   其余（喂数本体 / 自愈 / 启动序列 / 间距节 / 禁区口径）与 v1.4 逐字
+//   同口径。用户已接受「缩成小胶囊」形态；唯一待验证点为系统在虎扑
+//   首页多层嵌套里能否找到真滚动视图，只能真机定音。
+// v1.4 增量（对 v1.3 的改动仅三处，均为「空栏」定案修复，底栏喂数本体与
+//   信息流间距节逐字不变）：EMPTYBAR-RECON 定案——v1.2 的有界启动序列
+//   约 4 秒自停，全新安装时底栏 config 走网络、无缓存，填充的 allReady
+//   门（每个按钮须有标题+普通图）成熟晚于窗口关闭；填充各门全是裸
+//   return、无一再调度，于是整场空栏。v1.1 的常驻轮询恰有约 30 秒视界
+//   把这个时序吸收了。修复：① 启动序列视界放宽到约 30 秒（0.25s 一拍，
+//   步数 ≤120 与 elapsed ≤30s 双上限）且首次填充成功（gLastFillSig 置
+//   位）即提前终止——以有界链复刻 v1.1 的已验证视界，不恢复常驻轮询；
+//   ② 自愈再试：任一填充尝试跑完后，若尚未有成功填充、数据栏已捕获、
+//   守卫未锁存，则排一发 +0.5s 再试，全程 ≤8 次、在途去重、成功即停
+//   （见 HSDMaybeHeal）；③ 卫生：HSDInstallUpdateHook 的
+//   gUpdateHookInstalled 锁存改为签名校验与换 IMP 都成功后才置位，
+//   瞬时失败可被后续 HSDInstall 重试。v1.2 禁区全保留：无日志、无文件
+//   I/O、无剪贴板、无悬浮按钮、无常驻定时器。
+// v1.3 增量（对 v1.2 的唯一改动：新增信息流头像间距修正，见文末
+//   「信息流头像间距修正」节）：实测信息流作者行头像右缘→文字列的横向
+//   间距只有 ≈2pt（设计值），详情页为 7pt，用户要求对齐。做法：swizzle
+//   三个信息流 item view 的 layoutSubviews，原实现跑完后把 nameInfoView
+//   的 x 钉到 userAvatarView.maxX + 7、宽度同量收窄（右缘不动）。带守卫：
+//   仅当当前 gap < 4pt 且所需位移 ∈ [4,6]pt 时才动手（现行 gap=2 → 位移
+//   +5），重复布局天然幂等、上游若修好自动失效。底栏喂数逻辑与 v1.2
+//   逐字同口径，本节纯增量、互不相干；无日志、无定时器、无 UI 新增，
+//   全程 @try/@catch 静默兜底。
+// v1.2 增量（对 v1.1 的唯一改动：去诊断化，用户定案日常版不留常驻诊断）：
+//   ① 删除悬浮导出按钮与全部导出/剪贴板代码；
+//   ② 删除全部日志设施——无日志文件写入（本文件无任何文件 I/O）、无内存
+//     日志累积、无 NSLog；所有诊断分支改为静默返回，行为口径与 v1.1 一致；
+//   ③ 删除 v1.1 的常驻轮询（0.3s/0.5s 无限自调度 tick）：稳态填充只由事件
+//     钩子驱动——自建栏 updateButtonWithButton:selected: 的轮次、容器
+//     hp_tabbar:* 三件套捕获到新数据栏；外加一条有界启动序列（加载后约
+//     4 秒内、0.25s 一拍、到点自停）负责找容器与补首填，此后不再有任何
+//     周期性调度。标题色回读再断言保留功能本体，改为每次填充后最多 2 次
+//     的有界单发复查（+0.6s/次），复查通过或次数耗尽即停。
+//   ④ 其余与 v1.1 逐字同口径：填充只写各子 VC 的 tabBarItem（绝不直写
+//     系统栏 items/selectedItem——那是 v1.0 三症状的定案病灶）；数据栏指针
+//     只来自 updateButton 接收者与三件套参数；重建落定延迟 0.3s；PATCH
+//     ABSENT 守卫；填充全程 @try/@catch 静默包裹（异常降级为不填）。
+// 架构前提（RECON3 定案，设计 (c)）：主程序 createTabBar 末尾唯一的装配调用
+//   （0x1025b17c4 的 KVC setValue:forKeyPath:@"tabBar"）已被 NOP 掐断——
+//   虎扑自建栏照常被造、存入容器属性、被 config/换肤/选中簿记消费，但永远
+//   装不上；控制器的 tabBar 自始至终是 UIKit 的原装系统栏。本 dylib 因此
+//   不再换装、不再藏栏、不再设保险丝——唯一职责：把「孤儿」自建栏按钮上的
+//   数据（标题/两态图/两态标题色）搬进系统栏的 item，并在虎扑重建自建栏
+//   （深浅切换等）后按新栏数据重喂。
+// 数据触发：钩自建栏 updateButtonWithButton:selected:（v0.1 已验证签名
+//   v28@0:8@16B24）——接收者即数据来源栏本身；每次调用原样转调 orig 后，
+//   以去抖调度一次填充尝试（一轮 3 个按钮的调用合并为一次填充；首填
+//   0.05s、重建落定模式 0.3s）。三件套 VO/VOI 形态的参数即自建栏，捕获到
+//   新数据栏时同样调度一次填充。深浅切换等重建的侦测不靠轮询：虎扑重造
+//   自建栏后必然在新栏上走 updateButton 轮次（且三件套会带新栏参数），
+//   接收者/参数指针一变即判重建（见 HSDNoteDataBar）。
+// 填充：3 个按钮须个个有非空标题与普通图才动手（数据未齐等下一轮事件）；
+//   把 title/image/selectedImage 写进各子 VC 的 tabBarItem（图缩 28x28pt、
+//   AlwaysOriginal，沿 v0.9）。系统栏 items 不直设——本架构下栏从未被替换，
+//   控制器把 VC item 同步进栏是初始 setup 的标准流程。标题色沿 v0.9
+//   HSDApplyColors 口径：只写标题文字色的外观 + tintColor，不碰背景。
+//   填充幂等：以（栏指针 + 每按钮标题/两态图指针/两态色指针）为签名，
+//   签名未变直接跳过，重复轮次不重复写。
+// PATCH ABSENT 守卫：填充前先验容器现任 tabBar——若它仍是自建栏类，
+//   说明底层补丁不在这个包里，置位锁存并永久停喂（此后填充尝试一律
+//   直接返回，绝不写任何东西）。
+// 硬禁区（审计以 grep 作证）：不写容器 tabBar（无 setValue:forKeyPath:、
+//   无 setTabBar:）、不对任何栏调 setHidden:/写 hidden、无保险丝/恢复
+//   逻辑、无 HPSceneBridge、无文件 I/O、无剪贴板、无常驻定时器。
+// 纯运行时 swizzle（method_setImplementation，沿 v0.1 的 HSDSwap 风格），
+//   无 substrate 依赖。本文件按 MRC 编写。
+
+#import <UIKit/UIKit.h>
+#import <objc/runtime.h>
+#import <objc/message.h>
+#import <string.h>
+
+#pragma mark - 计时（仅供落定/启动窗判据；v1.2 起无任何日志设施）
+
+static CFAbsoluteTime gStartAbs = 0;
+
+static void HSDEnsureStart(void) {
+    if (!gStartAbs) gStartAbs = CFAbsoluteTimeGetCurrent();
+}
+
+static double HSDElapsed(void) {
+    HSDEnsureStart();
+    return (double)(CFAbsoluteTimeGetCurrent() - gStartAbs);
+}
+
+#pragma mark - 工具（HPFindClass / HPGetObj 与 v0.1 同款）
+
+static Class HPFindClass(NSString *exact, NSString *contains, NSArray<NSString *> *excludes) {
+    Class c = NSClassFromString(exact);
+    if (c) return c;
+    int n = objc_getClassList(NULL, 0);
+    if (n <= 0) return nil;
+    Class *list = (__unsafe_unretained Class *)malloc(sizeof(Class) * n);
+    objc_getClassList(list, n);
+    Class found = nil;
+    for (int i = 0; i < n; i++) {
+        NSString *name = NSStringFromClass(list[i]);
+        if (![name containsString:contains]) continue;
+        BOOL bad = NO;
+        for (NSString *ex in excludes) if ([name containsString:ex]) { bad = YES; break; }
+        if (!bad) { found = list[i]; break; }
+    }
+    free(list);
+    return found;
+}
+
+static id HPGetObj(id obj, NSString *selName) {
+    SEL s = NSSelectorFromString(selName);
+    if (!obj || ![obj respondsToSelector:s]) return nil;
+    return ((id (*)(id, SEL))objc_msgSend)(obj, s);
+}
+
+#pragma mark - 类（安装时解析）
+
+static Class gSwiftBarCls = nil;   // _TtC4HPUI10HPUITabBar
+static Class gSwiftBtnCls = nil;   // _TtC4HPUI16HPUITabBarButton
+static Class gContainerCls = nil;  // *HPContainerTabBarViewController*
+
+#pragma mark - 视图收集（沿 v0.1/v0.3）
+
+static void HSDCollectViews(UIView *root, Class cls, NSMutableArray *out) {
+    if (!root) return;
+    if (cls && [root isKindOfClass:cls]) [out addObject:root];
+    for (UIView *v in root.subviews) HSDCollectViews(v, cls, out);
+}
+
+// 自建栏内的按钮按水平位置排序（与屏幕从左到右一致）。
+static NSArray *HSDSortedButtons(UIView *bar) {
+    NSMutableArray *all = [NSMutableArray array];
+    if (gSwiftBtnCls) HSDCollectViews(bar, gSwiftBtnCls, all);
+    [all sortUsingComparator:^NSComparisonResult(UIView *a, UIView *b) {
+        CGFloat ax = CGRectGetMidX([bar convertRect:a.bounds fromView:a]);
+        CGFloat bx = CGRectGetMidX([bar convertRect:b.bounds fromView:b]);
+        return ax < bx ? NSOrderedAscending : (ax > bx ? NSOrderedDescending : NSOrderedSame);
+    }];
+    return all;
+}
+
+#pragma mark - 换 IMP 工具（沿 v0.1/v0.5 HSDSwap）
+
+// 类/方法不存在或（expectedArgs 非 0 时）参数个数不符，一律静默跳过；返回原 IMP。
+static IMP HSDSwap(Class cls, SEL sel, IMP newImp, unsigned expectedArgs, const char *label) {
+    (void)label; // v1.1 仅用于日志标签，v1.2 无日志，保留形参维持调用点不变
+    if (!cls) return NULL;
+    Method m = class_getInstanceMethod(cls, sel);
+    if (!m) return NULL;
+    unsigned argc = method_getNumberOfArguments(m);
+    if (expectedArgs && argc != expectedArgs) return NULL;
+    return method_setImplementation(m, newImp);
+}
+
+// 只在类的自有方法表里找（不含继承）：换 IMP 前用来确认方法归属，避免误改父类方法。
+static Method HSDDirectMethod(Class cls, SEL sel) {
+    if (!cls) return NULL;
+    unsigned count = 0;
+    Method *list = class_copyMethodList(cls, &count);
+    Method found = NULL;
+    for (unsigned i = 0; i < count; i++) {
+        if (method_getName(list[i]) == sel) { found = list[i]; break; }
+    }
+    free(list);
+    return found;
+}
+
+// 沿继承链（止于 stopCls，不含）找方法的定义类；找不到返回 nil。
+static Class HSDFindDefiningClass(Class cls, SEL sel, Class stopCls) {
+    for (Class c = cls; c && c != stopCls; c = class_getSuperclass(c)) {
+        if (HSDDirectMethod(c, sel)) return c;
+    }
+    return nil;
+}
+
+// 类型分类：0=标量（整型/BOOL，寄存器传递，与 NSInteger 签名的 IMP 兼容）、1=对象、2=其他（浮点/结构体等，不接）
+static int HSDClassifyType(const char *t) {
+    if (!t || !*t) return 2;
+    char c = t[0];
+    if (c == '@' || c == '#') return 1;
+    if (strchr("cCsSiIlLqQB", c)) return 0;
+    return 2;
+}
+
+#pragma mark - 喂数状态
+
+static UITabBarController *gContainer = nil; // 找到后 retain（根 VC，进程级寿命；刻意持有）
+static UITabBar *gDataBar = nil;             // retained：当前数据来源自建栏（容器属性里那条孤儿栏）；指针一变即虎扑重建
+static BOOL gPatchAbsent = NO;               // PATCH ABSENT 锁存：置位后填充一律直接返回、永不写任何东西
+static NSString *gLastFillSig = nil;         // retained：上一次完整填充的数据签名（幂等判据）
+// 重建落定：数据栏换人即置位，此后填充一律推迟到最后一轮
+// updateButton 之后 0.3s（gSettleDeadline 随每轮调度顺延）；一次填充
+// 成功后清位。首轮填充（无换人）不进落定模式，沿用 0.05s 去抖。
+static BOOL gSettleMode = NO;
+static double gSettleDeadline = 0;
+// 标题色回读：记住最近一次成功刷色的落点（外观实例 + 选中色 +
+// 目标栏 + 代际），每次填充后最多 2 次 +0.6s 单发复查，被踩即重刷、
+// 复查通过或次数耗尽即停（v1.2 有界化，见 HSDColorReadback）。外观/颜色 retained。
+static UITabBarAppearance *gAppliedAppearance = nil;
+static UIColor *gAppliedSelectedColor = nil;
+static UITabBar *gAppliedBar = nil;          // assign：栏与控制器同为进程级寿命
+static int gColorGen = 0;
+
+static void HSDNoteDataBar(id bar, const char *src); // 前置声明：三件套捕获口共用
+static void HSDScheduleFill(void);                   // 前置声明
+static void HSDInstall(void);                        // 前置声明：启动序列共用
+static void HSDAttemptFill(const char *via);         // 前置声明：v1.4 自愈再试共用
+
+#pragma mark - 容器 hp_tabbar:* 三件套（沿 v0.9，签名运行时定型，通用 IMP 转调）
+// 只原样转调 orig（v1.1 的日志已删）。VO/VOI 形态的参数即自建栏实例
+//（v0.9 真机实录），作数据栏指针的第二捕获口：参数过自建栏类校验才
+// 交给 HSDNoteDataBar；捕获到新数据栏时顺带调度一次填充。
+
+enum {
+    TK_V0 = 0, TK_B0,   // 无额外参数
+    TK_VI, TK_BI,       // (NSInteger)
+    TK_VO, TK_BO,       // (id)
+    TK_VOI, TK_BOI,     // (id, NSInteger)
+    TK_VII, TK_BII      // (NSInteger, NSInteger)
+};
+
+typedef struct {
+    SEL sel;
+    IMP orig;
+    int kind;
+} HSDTrioEntry;
+
+#define HSD_TRIO_MAX 10
+static HSDTrioEntry gTrio[HSD_TRIO_MAX];
+static int gTrioCount = 0;
+static BOOL gTrioInstalled = NO;
+
+static HSDTrioEntry *HSDFindTrio(SEL cmd) {
+    for (int i = 0; i < gTrioCount; i++) if (gTrio[i].sel == cmd) return &gTrio[i];
+    return NULL;
+}
+
+// 三件套参数捕获口：参数过自建栏类校验才记为数据栏；确为新数据栏
+//（指针变了）时顺带调度一次填充——这是无轮询下三件套的填充触发路径。
+static void HSDCaptureFromTrio(id a) {
+    if (!a || !gSwiftBarCls || ![a isKindOfClass:gSwiftBarCls]) return;
+    UITabBar *before = gDataBar;
+    HSDNoteDataBar(a, "trio");
+    if (gDataBar != before) HSDScheduleFill();
+}
+
+static void HSD_Trio_V0(id self, SEL _cmd) {
+    HSDTrioEntry *e = HSDFindTrio(_cmd);
+    
+    if (e && e->orig) ((void (*)(id, SEL))e->orig)(self, _cmd);
+}
+static BOOL HSD_Trio_B0(id self, SEL _cmd) {
+    HSDTrioEntry *e = HSDFindTrio(_cmd);
+    BOOL r = e && e->orig ? ((BOOL (*)(id, SEL))e->orig)(self, _cmd) : YES;
+    
+    return r;
+}
+static void HSD_Trio_VI(id self, SEL _cmd, NSInteger a) {
+    HSDTrioEntry *e = HSDFindTrio(_cmd);
+    
+    if (e && e->orig) ((void (*)(id, SEL, NSInteger))e->orig)(self, _cmd, a);
+}
+static BOOL HSD_Trio_BI(id self, SEL _cmd, NSInteger a) {
+    HSDTrioEntry *e = HSDFindTrio(_cmd);
+    BOOL r = e && e->orig ? ((BOOL (*)(id, SEL, NSInteger))e->orig)(self, _cmd, a) : YES;
+    
+    return r;
+}
+static void HSD_Trio_VO(id self, SEL _cmd, id a) {
+    HSDTrioEntry *e = HSDFindTrio(_cmd);
+    
+    HSDCaptureFromTrio(a);
+    if (e && e->orig) ((void (*)(id, SEL, id))e->orig)(self, _cmd, a);
+}
+static BOOL HSD_Trio_BO(id self, SEL _cmd, id a) {
+    HSDTrioEntry *e = HSDFindTrio(_cmd);
+    BOOL r = e && e->orig ? ((BOOL (*)(id, SEL, id))e->orig)(self, _cmd, a) : YES;
+    
+    HSDCaptureFromTrio(a);
+    return r;
+}
+static void HSD_Trio_VOI(id self, SEL _cmd, id a, NSInteger b) {
+    HSDTrioEntry *e = HSDFindTrio(_cmd);
+    
+    HSDCaptureFromTrio(a);
+    if (e && e->orig) ((void (*)(id, SEL, id, NSInteger))e->orig)(self, _cmd, a, b);
+}
+static BOOL HSD_Trio_BOI(id self, SEL _cmd, id a, NSInteger b) {
+    HSDTrioEntry *e = HSDFindTrio(_cmd);
+    BOOL r = e && e->orig ? ((BOOL (*)(id, SEL, id, NSInteger))e->orig)(self, _cmd, a, b) : YES;
+    
+    HSDCaptureFromTrio(a);
+    return r;
+}
+static void HSD_Trio_VII(id self, SEL _cmd, NSInteger a, NSInteger b) {
+    HSDTrioEntry *e = HSDFindTrio(_cmd);
+    
+    if (e && e->orig) ((void (*)(id, SEL, NSInteger, NSInteger))e->orig)(self, _cmd, a, b);
+}
+static BOOL HSD_Trio_BII(id self, SEL _cmd, NSInteger a, NSInteger b) {
+    HSDTrioEntry *e = HSDFindTrio(_cmd);
+    BOOL r = e && e->orig ? ((BOOL (*)(id, SEL, NSInteger, NSInteger))e->orig)(self, _cmd, a, b) : YES;
+    
+    return r;
+}
+
+static IMP HSDTrioIMPForKind(int kind) {
+    switch (kind) {
+        case TK_V0:  return (IMP)HSD_Trio_V0;
+        case TK_B0:  return (IMP)HSD_Trio_B0;
+        case TK_VI:  return (IMP)HSD_Trio_VI;
+        case TK_BI:  return (IMP)HSD_Trio_BI;
+        case TK_VO:  return (IMP)HSD_Trio_VO;
+        case TK_BO:  return (IMP)HSD_Trio_BO;
+        case TK_VOI: return (IMP)HSD_Trio_VOI;
+        case TK_BOI: return (IMP)HSD_Trio_BOI;
+        case TK_VII: return (IMP)HSD_Trio_VII;
+        case TK_BII: return (IMP)HSD_Trio_BII;
+    }
+    return NULL;
+}
+
+static void HSDInstallTrio(void) {
+    if (gTrioInstalled) return;
+    if (!gContainerCls) return;
+    gTrioInstalled = YES;
+    // RECON2 解出的原始拼写（注意虎扑的 shoule）+ 常见变体，逐个查自有方法表。
+    static const char *candidates[] = {
+        "hp_tabbar:willSelectedAt:",
+        "hp_tabbar:didSelectedAt:",
+        "hp_tabbar:shouleSelectedAt:",
+        "hp_tabbar:shouldSelectedAt:",
+        "hp_tabbarShouldSelectedAt:",
+        "hp_tabbarWillSelectedAt:",
+        "hp_tabbarDidSelectedAt:",
+        "hp_tabbarShouleSelectedAt:",
+    };
+    for (unsigned ci = 0; ci < sizeof(candidates) / sizeof(candidates[0]); ci++) {
+        const char *name = candidates[ci];
+        SEL sel = sel_registerName(name);
+        Method m = HSDDirectMethod(gContainerCls, sel);
+        if (!m) {  continue; }
+        unsigned argc = method_getNumberOfArguments(m);
+        char *ret = method_copyReturnType(m);
+        int retKind = 2; // 0=void 1=BOOL 2=其他
+        if (ret) {
+            if (strcmp(ret, "v") == 0) retKind = 0;
+            else if (strcmp(ret, "B") == 0 || strcmp(ret, "c") == 0 || strcmp(ret, "C") == 0) retKind = 1;
+        }
+        int a1 = -1, a2 = -1;
+        if (argc >= 3) { char *t = method_copyArgumentType(m, 2); a1 = HSDClassifyType(t); free(t); }
+        if (argc >= 4) { char *t = method_copyArgumentType(m, 3); a2 = HSDClassifyType(t); free(t); }
+        int kind = -1;
+        if (retKind == 0 || retKind == 1) {
+            BOOL b = (retKind == 1);
+            if (argc == 2) kind = b ? TK_B0 : TK_V0;
+            else if (argc == 3 && a1 == 0) kind = b ? TK_BI : TK_VI;
+            else if (argc == 3 && a1 == 1) kind = b ? TK_BO : TK_VO;
+            else if (argc == 4 && a1 == 1 && a2 == 0) kind = b ? TK_BOI : TK_VOI;
+            else if (argc == 4 && a1 == 0 && a2 == 0) kind = b ? TK_BII : TK_VII;
+        }
+        if (kind < 0 || gTrioCount >= HSD_TRIO_MAX) {
+            
+            if (ret) free(ret);
+            continue;
+        }
+        // 先登记条目再换 IMP：万一换 IMP 的瞬间就有调用进来，IMP 查表能找到条目。
+        HSDTrioEntry *e = &gTrio[gTrioCount];
+        e->sel = sel; e->kind = kind; e->orig = NULL;
+        gTrioCount++;
+        IMP orig = HSDSwap(gContainerCls, sel, HSDTrioIMPForKind(kind), 0, "trio");
+        e->orig = orig;
+        if (!orig) gTrioCount--; // 换 IMP 失败：撤销登记
+        if (ret) free(ret);
+    }
+}
+
+#pragma mark - 滚动最小化（v1.9 新增，试验版；原生 tabBarMinimizeBehavior）
+// 机制（scrollhide-recon/RECON.md Q1/Q5 已验证）：iOS 26 的
+// UITabBarController.tabBarMinimizeBehavior = onScrollDown 时，上滑
+// （内容下滚）底栏缩成只剩当前 tab 的小玻璃胶囊、下滑展开。属性挂在
+// 控制器实例上：深浅/青少年重建只重建数据栏、控制器不换，设置不丢；
+// 本函数仍挂在每次填充尝试必经的 HSDEnsureContainer 上反复核对，属
+// 同一触发链的重贴（与标题色回读同理），不新增任何调度点。
+// 运行时动态设置：本文件以 iOS 16.5 SDK 构建、头文件无此符号，全程
+// NSSelectorFromString + objc_msgSend，不引用链接期符号；设备 iOS 27
+// 实现齐备，respondsToSelector 双守卫（setter/getter 缺一即静默返回）。
+// 枚举原始值【待验证】：按头文件惯例 automatic=0 / never=1 /
+// onScrollDown=2 / onScrollUp=3，本机 SDK 无头文件可核——故写入后必
+// 回读校验：回读 == 2 才算落定；回读不符即置回 automatic(0) 还原系
+// 统默认并计一次失败，失败累计 3 次永久停试（gMinimizeGaveUp），全程
+// 静默、不重试纠缠。已达标时每次调用只回读一次比对、无写（幂等）。
+// 本节不写任何栏视图状态：不动 frame/hidden/transform、不碰 items，
+// 最小化动画与滚动视图发现全部由系统负责（手动抢栏路线已失败，不试）。
+
+static int gMinimizeFails = 0;
+static BOOL gMinimizeGaveUp = NO;
+
+static void HSDApplyMinimizeBehavior(void) {
+    if (gMinimizeGaveUp || !gContainer) return;
+    SEL setSel = NSSelectorFromString(@"setTabBarMinimizeBehavior:");
+    SEL getSel = NSSelectorFromString(@"tabBarMinimizeBehavior");
+    if (![gContainer respondsToSelector:setSel]) return;
+    if (![gContainer respondsToSelector:getSel]) return;
+    const NSInteger kAutomatic = 0;
+    const NSInteger kOnScrollDown = 2; // 惯例值，落定以回读为准（见节头）
+    NSInteger cur = ((NSInteger (*)(id, SEL))objc_msgSend)(gContainer, getSel);
+    if (cur == kOnScrollDown) return; // 已达标：幂等，无写
+    ((void (*)(id, SEL, NSInteger))objc_msgSend)(gContainer, setSel, kOnScrollDown);
+    NSInteger back = ((NSInteger (*)(id, SEL))objc_msgSend)(gContainer, getSel);
+    if (back == kOnScrollDown) return; // 写入 + 回读校验通过
+    // 回读不符：静默放弃，置回 automatic 还原系统默认；累计 3 次永久停试。
+    ((void (*)(id, SEL, NSInteger))objc_msgSend)(gContainer, setSel, kAutomatic);
+    if (++gMinimizeFails >= 3) gMinimizeGaveUp = YES;
+}
+
+#pragma mark - 容器定位（从窗口根 VC 递归找，沿 v0.9）
+
+static UIViewController *HSDFindContainerIn(UIViewController *vc, int depth) {
+    if (!vc || depth > 12) return nil;
+    if ([vc isKindOfClass:[UITabBarController class]] &&
+        [NSStringFromClass([vc class]) containsString:@"HPContainerTabBarViewController"]) return vc;
+    for (UIViewController *c in vc.childViewControllers) {
+        UIViewController *r = HSDFindContainerIn(c, depth + 1);
+        if (r) return r;
+    }
+    if (vc.presentedViewController) {
+        UIViewController *r = HSDFindContainerIn(vc.presentedViewController, depth + 1);
+        if (r) return r;
+    }
+    return nil;
+}
+
+static UIViewController *HSDFindContainer(void) {
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        UIViewController *r = HSDFindContainerIn(w.rootViewController, 0);
+        if (r) return r;
+    }
+    return nil;
+}
+
+// 容器定位的事件化入口（v1.1 由轮询负责，v1.2 改由启动序列与每次填充
+// 尝试按需调用）：已找到直接返回；未找到才走一遍窗口树，找到即 retain。
+static BOOL HSDEnsureContainer(void) {
+    if (gContainer) {
+        HSDApplyMinimizeBehavior(); // v1.9：既有触发点上顺带核对最小化设置（幂等）
+        return YES;
+    }
+    UIViewController *found = HSDFindContainer();
+    if (!found) return NO;
+    gContainer = (UITabBarController *)[found retain];
+    HSDApplyMinimizeBehavior(); // v1.9：容器刚捕获即首设
+    return YES;
+}
+
+#pragma mark - 数据栏指针捕获（updateButton 接收者为主、三件套参数为辅）
+
+// 记下数据来源栏：同一实例重复到达直接返回；指针变了 = 虎扑重建了
+// 自建栏（深浅切换整栏重造，RECON3 Q1），换用新栏（填充由调用方/去抖
+// 链随后触发；此处只在「已有旧栏」时才算重建，首捕获不算）。这就是
+// 无轮询下的重建侦测：重建后的新栏必然经 updateButton 轮次或三件套
+// 参数到达本函数，指针比对即判据，不需要任何周期性检查。
+static void HSDNoteDataBar(id bar, const char *src) {
+    (void)src; // v1.1 仅用于日志来源标记，v1.2 无日志，保留形参维持调用点不变
+    if (!bar || !gSwiftBarCls || ![bar isKindOfClass:gSwiftBarCls]) return;
+    if (gDataBar == (UITabBar *)bar) return;
+    BOOL rebuild = (gDataBar != nil);
+    UITabBar *old = gDataBar;
+    gDataBar = [(UITabBar *)bar retain];
+    [old release];
+    if (rebuild) {
+        // 重建即进落定模式——虎扑的重建事务（整栏重造 + config +
+        // UIKit trait 切换）先跑完，填充推迟到最后一轮 updateButton 后
+        // 0.3s。截止点由 HSDScheduleFill 随每轮调度顺延。
+        gSettleMode = YES;
+        gSettleDeadline = HSDElapsed() + 0.3;
+    }
+}
+
+// （v1.0 曾有的第三条捕获路径——按 RECON3 全局量 VA 0x104f489e0 直读
+// 容器属性偏移兜底找指针——已在 v1.1 整段删除：那是两级未验证的裸指针
+// 解引用，落在开场窗口执行，@try/@catch 兜不住 EXC_BAD_ACCESS，是
+// v1.0「首次进入闪退」的独立嫌疑。数据栏指针只保留上面两条已验证
+// 路径：updateButton 接收者、三件套 VO/VOI 参数。）
+
+#pragma mark - 标题色（沿 v0.9 HSDApplyColors 口径：只写标题色、不碰背景）
+// 数据口：数据栏按钮的 normalTitleColor / highlightTitleColor（v0.1 已验证
+// 的访问器），以 idx 0 为准；其余按钮逐个用 isEqual: 核对（v1.1 只记
+// 日志，v1.2 静默，口径不变：一律以 idx 0 为准）。落点：新建
+// UITabBarAppearance，只给 stacked / inline / compactInline 三套布局
+// 外观写 normal/selected 标题文字色——绝不调任何 configure*Background；
+// standardAppearance 与 scrollEdgeAppearance 共用同一实例，另把系统栏
+// tintColor 设为 highlight 色。图标不设 iconColor（原图 AlwaysOriginal，
+// 颜色自带）。任一环缺失整段静默跳过，绝不猜色。
+
+static BOOL HSDSetTitleColor(id stateAppearance, UIColor *color) {
+    SEL s = NSSelectorFromString(@"setTitleTextAttributes:");
+    if (!stateAppearance || !color || ![stateAppearance respondsToSelector:s]) return NO;
+    NSDictionary *attrs = @{ NSForegroundColorAttributeName: color };
+    ((void (*)(id, SEL, id))objc_msgSend)(stateAppearance, s, attrs);
+    return YES;
+}
+
+static BOOL HSDConfigLayoutAppearance(id layoutAppearance, UIColor *normalColor, UIColor *selectedColor) {
+    if (!layoutAppearance) return NO;
+    id normalState = HPGetObj(layoutAppearance, @"normal");
+    id selectedState = HPGetObj(layoutAppearance, @"selected");
+    if (!normalState || !selectedState) return NO;
+    BOOL a = HSDSetTitleColor(normalState, normalColor);
+    BOOL b = HSDSetTitleColor(selectedState, selectedColor);
+    return a && b;
+}
+
+// 从数据栏按钮读两色并刷到系统栏（stockBar 须是容器现任 tabBar，调用方已验）。
+static void HSDApplyColors(UITabBar *stockBar, NSArray *btns) {
+    if (!stockBar || btns.count == 0) return;
+    UIColor *normalColor = (UIColor *)HPGetObj(btns[0], @"normalTitleColor");
+    UIColor *selectedColor = (UIColor *)HPGetObj(btns[0], @"highlightTitleColor");
+    if (!normalColor || !selectedColor) return;
+    Class appCls = NSClassFromString(@"UITabBarAppearance");
+    if (!appCls) return;
+    id appearance = [[appCls alloc] init];
+    BOOL ok = HSDConfigLayoutAppearance(HPGetObj(appearance, @"stackedLayoutAppearance"), normalColor, selectedColor)
+           && HSDConfigLayoutAppearance(HPGetObj(appearance, @"inlineLayoutAppearance"), normalColor, selectedColor)
+           && HSDConfigLayoutAppearance(HPGetObj(appearance, @"compactInlineLayoutAppearance"), normalColor, selectedColor);
+    if (!ok) {
+        [appearance release];
+        return;
+    }
+    stockBar.standardAppearance = appearance;
+    stockBar.scrollEdgeAppearance = appearance;
+    stockBar.tintColor = selectedColor;
+    // 记下这次刷色的落点，供有界回读比对（见 HSDColorReadback）。
+    [gAppliedAppearance release];
+    gAppliedAppearance = [appearance retain];
+    [gAppliedSelectedColor release];
+    gAppliedSelectedColor = [selectedColor retain];
+    gAppliedBar = stockBar;
+    gColorGen++;
+    [appearance release];
+}
+
+// 标题色回读（v1.2 有界版）：每次填充后排最多 2 次 +0.6s 单发复查
+//（retriesLeft 递减、耗尽即停，绝不自续成周期调度）。代际已变说明已
+// 有更新一次刷色，本次复查作废。复查内容与 v1.1 同：回读目标栏的
+// tintColor 与 standardAppearance 实例，与刷色落点比对；任一对不上 =
+// 被外部（控制器/UIKit 在 setup 收尾或 trait 切换时的自有刷新）踩掉，
+// 当场按当前数据栏按钮重刷一次并排下一次复查（若还有次数）。
+static void HSDColorReadback(int gen, int retriesLeft) {
+    if (gPatchAbsent) return;
+    if (gen != gColorGen) return;
+    UITabBar *bar = gAppliedBar;
+    if (!bar || !gAppliedAppearance || !gAppliedSelectedColor) return;
+    BOOL tintMatch = [bar.tintColor isEqual:gAppliedSelectedColor];
+    BOOL appMatch = (bar.standardAppearance == gAppliedAppearance);
+    if (tintMatch && appMatch) return;
+    if (!gDataBar) return;
+    if (retriesLeft <= 0) return;
+    HSDApplyColors(bar, HSDSortedButtons(gDataBar));
+    int newGen = gColorGen;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        HSDColorReadback(newGen, retriesLeft - 1);
+    });
+}
+
+#pragma mark - 填充（数据栏按钮 → 系统栏 item；幂等）
+
+// 源图是 144x144px@1x（=144pt），不缩直接塞进 item 会撑爆；统一缩到 28x28pt、
+// 按屏幕 scale 出图，渲染模式钉 AlwaysOriginal（沿 v0.9）。
+static UIImage *HSDResize28(UIImage *src) {
+    if (!src || src.size.width <= 0 || src.size.height <= 0) return nil;
+    CGSize sz = CGSizeMake(28, 28);
+    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
+    fmt.scale = [UIScreen mainScreen].scale;
+    fmt.opaque = NO;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:sz format:fmt];
+    UIImage *out = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        (void)ctx;
+        [src drawInRect:CGRectMake(0, 0, 28, 28)];
+    }];
+    [renderer release];
+    if (!out) return nil;
+    return [out imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+}
+
+// 一次填充尝试（本体；异常包裹见下方 HSDAttemptFill）。顺序：
+// PATCH ABSENT 守卫 → 落定期推迟 → 数据就绪检查 → 签名幂等 →
+// 写 VC item → 标题色 → 排有界颜色回读。
+// 任何前置不过都静默返回，绝不半写。
+// 【v1.0 定案】本体绝不直写系统栏 items/selectedItem——控制器托管的
+// UITabBar 禁止外部改它的 items，v1.0 的 stockBar.items = … 抛
+// NSException「Directly modifying a tab bar managed by a tab bar
+// controller is not allowed.」（v1.0 真机日志逐 tick 实录），且该行在
+// HSDApplyColors 之前，异常一抛颜色永远到不了——蓝色即由此来。
+static void HSDAttemptFillBody(const char *via) {
+    (void)via; // v1.1 仅用于日志来源标记，v1.2 无日志，保留形参维持调用点不变
+    if (gPatchAbsent) return; // 锁存：补丁不在，永不写
+    if (!HSDEnsureContainer() || !gDataBar) return;
+    UITabBar *stockBar = gContainer.tabBar;
+    if (!stockBar) return;
+    // PATCH ABSENT 守卫：现任 tabBar 若仍是自建栏，说明装配没被掐断、
+    // 底层补丁不在这个包里——置位锁存并永久停喂。
+    if (gSwiftBarCls && [stockBar isKindOfClass:gSwiftBarCls]) {
+        gPatchAbsent = YES;
+        return;
+    }
+    // 落定期推迟：重建事务未落定前不写（钩子路径的调度本身已按落定
+    // 延迟，这里是双保险；启动序列在窗口内会再试）。
+    if (gSettleMode && HSDElapsed() < gSettleDeadline) return;
+    NSArray *vcs = gContainer.viewControllers;
+    NSArray *btns = HSDSortedButtons(gDataBar);
+    NSUInteger n = vcs.count;
+    if (n == 0 || btns.count < n) return;
+    // 数据就绪 + 签名（栏指针 + 每按钮标题/两态图指针/两态色指针）。
+    NSMutableString *sig = [NSMutableString stringWithFormat:@"%p", (void *)gDataBar];
+    NSMutableString *mask = [NSMutableString string];
+    BOOL allReady = YES;
+    for (NSUInteger i = 0; i < n; i++) {
+        UIView *btn = btns[i];
+        NSString *title = HPGetObj(btn, @"title");
+        id imgN = HPGetObj(btn, @"normalImage");
+        id imgH = HPGetObj(btn, @"hightlightImage");
+        id colN = HPGetObj(btn, @"normalTitleColor");
+        id colH = HPGetObj(btn, @"highlightTitleColor");
+        int ready = (title.length > 0 && imgN) ? 1 : 0;
+        if (!ready) allReady = NO;
+        [mask appendFormat:@"%d", ready];
+        [sig appendFormat:@"|%@|%p|%p|%p|%p", title ? title : @"", (void *)imgN, (void *)imgH, (void *)colN, (void *)colH];
+    }
+    if (!allReady) return;
+    if (gLastFillSig && [sig isEqualToString:gLastFillSig]) return; // 幂等：数据未变，不重复写
+    // 写各子 VC 的 tabBarItem——v1.1 唯一的 item 写入面（沿 v0.6–v0.9
+    // 已验证口径）。系统栏 items/selectedItem 绝不直设（见函数头定案）。
+    NSUInteger written = 0;
+    for (NSUInteger i = 0; i < n; i++) {
+        UIViewController *vc = vcs[i];
+        UITabBarItem *item = vc.tabBarItem;
+        UIView *btn = btns[i];
+        NSString *title = HPGetObj(btn, @"title");
+        UIImage *rN = HSDResize28((UIImage *)HPGetObj(btn, @"normalImage"));
+        UIImage *rH = HSDResize28((UIImage *)HPGetObj(btn, @"hightlightImage"));
+        if (item) {
+            if (title) item.title = title;
+            if (rN) item.image = rN;
+            if (rH) item.selectedImage = rH;
+            written++;
+        }
+    }
+    if (written != n) return;
+    HSDApplyColors(stockBar, btns);
+    [gLastFillSig release];
+    gLastFillSig = [sig copy];
+    gSettleMode = NO; // 本次填充即落定后的重填（或普通填充），落定模式服务完毕
+    // （v1.1 的 SYNC 回读是纯遥测——只读 items 数记日志、无任何功能分支
+    // 依赖它——随日志设施一并删除。）
+    // 标题色回读（有界版：首查 + 最多再 2 次，+0.6s/次）：见 HSDColorReadback。
+    int gen = gColorGen;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        HSDColorReadback(gen, 2);
+    });
+}
+
+#pragma mark - 自愈再试（v1.4 新增）
+// 任一填充尝试（钩子去抖 / 启动序列 / 自愈自身）跑完后，若仍未有一次
+// 成功填充（gLastFillSig 未置位）、数据栏已捕获、且 PATCH ABSENT 守卫
+// 未锁存，则排一发 +0.5s 的再试——补上 EMPTYBAR-RECON 指出的「门不过
+// 关无人再试」缺口：全新安装时底栏 config 走网络无缓存，allReady 门
+// 的成熟可能晚于任何单次触发的时点。
+// 有界性（写死，无周期调度）：再试只能经本函数排出，每排一次
+// gHealRetries +1 且封顶 8 次；gHealPending 保证至多一发在途；首次填
+// 充成功后 gLastFillSig 非空，本函数直接返回并清零计数、永久停摆。
+// 故成功前自愈再试至多 8 发（约 4 秒），与 30 秒启动链叠加覆盖成熟窗。
+
+static int gHealRetries = 0;
+static BOOL gHealPending = NO;
+
+static void HSDMaybeHeal(void) {
+    if (gLastFillSig) { gHealRetries = 0; return; } // 已有成功填充：自愈使命结束
+    if (gPatchAbsent) return;                        // 守卫锁存：再试无意义
+    if (!gDataBar) return;                           // 数据栏未捕获：靠事件钩子/启动链，不在此空转
+    if (gHealPending || gHealRetries >= 8) return;
+    gHealPending = YES;
+    gHealRetries++;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        gHealPending = NO;
+        HSDAttemptFill("heal");
+    });
+}
+
+// 填充入口：全程 @try/@catch。喂数链里的任何 NSException 一律静默
+// 吞掉并降级为不填——绝不许把 App 带崩（v1.0 的钩子路径无包裹，异常
+// 直达未捕获即闪退）。注：EXC_BAD_ACCESS 类硬信号 catch 不住，那一类
+// 靠删除裸指针路径（v1.1 ②）本身解决。
+static void HSDAttemptFill(const char *via) {
+    @try {
+        HSDAttemptFillBody(via);
+    } @catch (NSException *e) {
+        (void)e; // 静默降级（v1.2 无日志）
+    }
+    HSDMaybeHeal(); // v1.4：未成功且数据栏已捕获时，排有界自愈再试
+}
+
+// 去抖调度：updateButton 一轮连发多次（每按钮一次），以代际计数合并为
+// 最后一发之后的一次填充尝试。延迟：首填 0.05s；重建落定模式 0.3s，
+// 且每轮调度顺延落定截止点——代际计数天然实现「最后一轮之后 0.3s」，
+// 等虎扑重建事务（整栏重造 + config + trait 切换）落定再写。
+static int gFillGen = 0;
+static void HSDScheduleFill(void) {
+    int gen = ++gFillGen;
+    double delay = gSettleMode ? 0.3 : 0.05;
+    if (gSettleMode) gSettleDeadline = HSDElapsed() + 0.3;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (gen == gFillGen) HSDAttemptFill("hook");
+    });
+}
+
+#pragma mark - 数据触发钩子：自建栏 updateButtonWithButton:selected:
+// 签名 v0.1 已验证 v28@0:8@16B24（argc=4：id 按钮 + BOOL）。安装时在自建栏
+// 的定义类（沿继承链止于 UITabBar）上实测 argc 与参数分类，全过才换 IMP；
+// 钩内先原样转调 orig，再捕获数据栏指针并去抖调度填充——钩子自身不写
+// 任何 UI 状态。
+
+static IMP gOrigUpdateButton = NULL;
+static BOOL gUpdateHookInstalled = NO;
+
+static void HSD_UpdateButton(id self, SEL _cmd, id btn, BOOL selected) {
+    if (gOrigUpdateButton) ((void (*)(id, SEL, id, BOOL))gOrigUpdateButton)(self, _cmd, btn, selected);
+    HSDNoteDataBar(self, "update");
+    HSDScheduleFill();
+}
+
+static void HSDInstallUpdateHook(void) {
+    if (gUpdateHookInstalled) return;
+    if (!gSwiftBarCls) return;
+    // v1.4 卫生：锁存 gUpdateHookInstalled 改到校验与换 IMP 全部成功
+    // 之后才置位（v1.3 及以前在校验前先置位，早期瞬时失败会把钩子
+    // 永久锁死、后续 HSDInstall 一律空转——EMPTYBAR-RECON Q1 指出）。
+    SEL sel = NSSelectorFromString(@"updateButtonWithButton:selected:");
+    Class defCls = HSDFindDefiningClass(gSwiftBarCls, sel, [UITabBar class]);
+    if (!defCls) return;
+    Method m = class_getInstanceMethod(defCls, sel);
+    unsigned argc = method_getNumberOfArguments(m);
+    char *rt = method_copyReturnType(m);
+    int a1 = -1, a2 = -1;
+    if (argc >= 3) { char *t = method_copyArgumentType(m, 2); a1 = HSDClassifyType(t); free(t); }
+    if (argc >= 4) { char *t = method_copyArgumentType(m, 3); a2 = HSDClassifyType(t); free(t); }
+    BOOL sigOK = (argc == 4 && a1 == 1 && a2 == 0 && rt && strcmp(rt, "v") == 0);
+    if (rt) free(rt);
+    if (!sigOK) return;
+    gOrigUpdateButton = HSDSwap(defCls, sel, (IMP)HSD_UpdateButton, 4, "update-button");
+    if (gOrigUpdateButton) gUpdateHookInstalled = YES;
+}
+
+#pragma mark - 有界启动序列（v1.2 替代 v1.1 的常驻轮询；v1.4 视界放宽）
+// 加载后约 30 秒窗口内以 0.25s 一拍重试：装钩（幂等）→ 找容器 → 补首
+// 填（防 updateButton 轮次早于钩子安装的极端情况）。终止条件写死在
+// HSDLaunchStep 内：首次填充成功（gLastFillSig 置位）、elapsed ≥ 30.0s、
+// 步数 > 120 三者任一满足即置 gLaunchDone 并 return、不再调度——链条
+// 成功即停 / 到点自停，窗口过后进程内不存在任何周期性调度。稳态填充
+// 全部由事件钩子驱动（updateButton 轮次 / 三件套捕获新数据栏，见
+// HSDScheduleFill / HSDCaptureFromTrio），外加 v1.4 的有界自愈再试。
+// v1.4 视界由 v1.2 的约 4 秒放宽到约 30 秒：EMPTYBAR-RECON 定案全新
+// 安装时 allReady 门（底栏 config 走网络、无缓存）成熟晚于 4 秒窗口；
+// v1.1 的常驻轮询恰有约 30 秒的填充视界吸收之。本节以有界链复刻该
+// 视界，不恢复常驻轮询。
+
+static BOOL gLaunchStarted = NO;
+static BOOL gLaunchDone = NO;
+static int gLaunchSteps = 0;
+
+static void HSDLaunchStep(void) {
+    if (gLaunchDone) return;
+    @try {
+        HSDInstall();
+        HSDAttemptFill("launch");
+    } @catch (NSException *e) {
+        (void)e; // 静默（v1.2 无日志）
+    }
+    if (gLastFillSig || HSDElapsed() >= 30.0 || ++gLaunchSteps > 120) {
+        gLaunchDone = YES; // 成功即停 / 到点自停：不再调度下一步
+        return;
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{ HSDLaunchStep(); });
+}
+
+static void HSDStartLaunchSequence(void) {
+    if (gLaunchStarted) return;
+    gLaunchStarted = YES;
+    HSDLaunchStep();
+}
+
+#pragma mark - 信息流头像间距修正（v1.3 新增；与底栏喂数完全独立）
+// RECON 定案（~/workspace/hupu-feed-spacing/RECON.md）：信息流作者行是
+// 纯 frame 布局——nameInfoView 的 x 由 suit VM 帧数据决定，现行设计值
+// gap = 2pt（16 边距 + 32 头像 + 2），详情页同结构为 7pt。本节在三个
+// 信息流 item view 的 layoutSubviews 末尾把 gap 钉到 7pt：
+//   nameInfoView.x := userAvatarView.maxX + 7，宽度同量收窄，右缘不动。
+// 类与属性（二进制 __objc_classlist 逐项核对，v1.3 构建时复核）：
+//   HCRecommendListThreadItemView / HCRecommendListGameItemView /
+//   HCRecommendListLiveItemView 三者都有同名同型的
+//   userAvatarView : HCUserAvatarViewView 与
+//   nameInfoView : HCRecommendListUserNameView（属性 + 同名 ivar 并存）。
+//   差异只在 layoutSubviews：Thread 自有定义 → 走换 IMP；Game/Live 未
+//   覆写 → 给类自身 class_addMethod 加一层（IMP 内先转调继承来的实现，
+//   等价 super 调用），绝不动父类方法表。
+// 子视图解析：属性 getter 优先，同名 ivar 兜底（object_getIvar）。
+// 守卫（任一不过即静默 no-op，帧原样）：
+//   - 两子视图须同为 UIView、同属一个父视图、均未 hidden、帧尺寸为正；
+//   - 仅当当前 gap < 4pt 且所需位移 delta = 7 - gap ∈ [4,6]pt 才动手
+//     （现行 gap = 2 → delta = +5）。修好后 gap = 7 ≥ 4，重复 layout
+//     天然幂等；上游将来把 gap 改到 ≥4 本钩子自动失效；gap ≤ 1 或 ≥ 4
+//     的异常帧（重用中途态）一律不碰。
+// layoutSubviews 是高频路径：全程 @try/@catch，异常只许静默返回，
+// 绝不让帧写一半。本节无日志、无定时器、无 UI 新增（沿 v1.2 纪律）。
+
+#define HSD_FEEDGAP_TARGET 7.0
+#define HSD_FEEDGAP_MAXCLASSES 3
+
+static Class gFeedGapCls[HSD_FEEDGAP_MAXCLASSES];
+static IMP gFeedGapOrig[HSD_FEEDGAP_MAXCLASSES];
+static int gFeedGapCount = 0;
+
+static IMP HSDFeedGapOrigFor(id self) {
+    Class c = object_getClass(self);
+    for (int i = 0; i < gFeedGapCount; i++) if (gFeedGapCls[i] == c) return gFeedGapOrig[i];
+    for (int i = 0; i < gFeedGapCount; i++) if (gFeedGapCls[i] && [self isKindOfClass:gFeedGapCls[i]]) return gFeedGapOrig[i];
+    return NULL;
+}
+
+// 属性 getter 优先、同名 ivar 兜底；任一路径异常/缺失返回 nil。
+static id HSDFeedGapSubview(id obj, NSString *name) {
+    id v = HPGetObj(obj, name);
+    if (v) return v;
+    if (!obj) return nil;
+    Ivar iv = class_getInstanceVariable(object_getClass(obj), [name UTF8String]);
+    if (!iv) return nil;
+    return object_getIvar(obj, iv);
+}
+
+static void HSDFeedGapAdjust(id self) {
+    @try {
+        UIView *avatar = (UIView *)HSDFeedGapSubview(self, @"userAvatarView");
+        UIView *nameInfo = (UIView *)HSDFeedGapSubview(self, @"nameInfoView");
+        if (!avatar || !nameInfo) return;
+        if (![avatar isKindOfClass:[UIView class]] || ![nameInfo isKindOfClass:[UIView class]]) return;
+        if (avatar.isHidden || nameInfo.isHidden) return;
+        if (!avatar.superview || avatar.superview != nameInfo.superview) return;
+        CGRect af = avatar.frame;
+        CGRect nf = nameInfo.frame;
+        if (af.size.width <= 0 || nf.size.width <= 0 || nf.size.height <= 0) return;
+        CGFloat gap = nf.origin.x - CGRectGetMaxX(af);
+        CGFloat delta = HSD_FEEDGAP_TARGET - gap;
+        if (!(gap < 4.0 && delta >= 4.0 && delta <= 6.0)) return; // 幂等 + 只认 ≈+5 的预期位移
+        nf.origin.x = CGRectGetMaxX(af) + HSD_FEEDGAP_TARGET;
+        nf.size.width -= delta; // 右缘保持不变
+        if (nf.size.width <= 0) return;
+        nameInfo.frame = nf;
+    } @catch (NSException *e) {
+        (void)e; // 静默：帧未写或已整帧写完，不存在半写状态
+    }
+}
+
+static void HSD_FeedGap_LayoutSubviews(id self, SEL _cmd) {
+    IMP orig = HSDFeedGapOrigFor(self);
+    if (orig) ((void (*)(id, SEL))orig)(self, _cmd);
+    HSDFeedGapAdjust(self);
+}
+
+static void HSDInstallFeedGapForClass(Class cls) {
+    if (!cls) return;
+    for (int i = 0; i < gFeedGapCount; i++) if (gFeedGapCls[i] == cls) return; // 幂等：已装
+    if (gFeedGapCount >= HSD_FEEDGAP_MAXCLASSES) return;
+    SEL sel = @selector(layoutSubviews);
+    IMP orig = NULL;
+    if (HSDDirectMethod(cls, sel)) {
+        // 类自有 layoutSubviews（如 Thread）：换 IMP，orig 即其原实现。
+        orig = HSDSwap(cls, sel, (IMP)HSD_FeedGap_LayoutSubviews, 2, "feedgap");
+        if (!orig) return;
+    } else {
+        // 类未覆写（如 Game/Live）：先取继承来的实现，再给类自身加一层
+        // 覆写（IMP 内转调该实现，等价 super）。父类方法表不动。
+        orig = class_getMethodImplementation(cls, sel);
+        if (!orig) return;
+        if (!class_addMethod(cls, sel, (IMP)HSD_FeedGap_LayoutSubviews, "v@:")) return;
+    }
+    gFeedGapCls[gFeedGapCount] = cls;
+    gFeedGapOrig[gFeedGapCount] = orig;
+    gFeedGapCount++;
+}
+
+static void HSDInstallFeedGap(void) {
+    HSDInstallFeedGapForClass(HPFindClass(@"_TtC13HCBBSBusiness29HCRecommendListThreadItemView", @"HCRecommendListThreadItemView", @[@"ViewModel", @"Presenter"]));
+    HSDInstallFeedGapForClass(HPFindClass(@"_TtC13HCBBSBusiness27HCRecommendListGameItemView", @"HCRecommendListGameItemView", @[@"ViewModel", @"Presenter"]));
+    HSDInstallFeedGapForClass(HPFindClass(@"_TtC13HCBBSBusiness27HCRecommendListLiveItemView", @"HCRecommendListLiveItemView", @[@"ViewModel", @"Presenter"]));
+}
+
+#pragma mark - 安装
+
+static BOOL gInstalled = NO;
+
+static void HSDInstall(void) {
+    HSDEnsureStart();
+    if (!gSwiftBarCls) gSwiftBarCls = HPFindClass(@"_TtC4HPUI10HPUITabBar", @"HPUITabBar", @[@"Button", @"Config"]);
+    if (!gSwiftBtnCls) gSwiftBtnCls = HPFindClass(@"_TtC4HPUI16HPUITabBarButton", @"HPUITabBarButton", @[]);
+    if (!gContainerCls) gContainerCls = HPFindClass(@"HPContainerTabBarViewController", @"HPContainerTabBarViewController", @[]);
+    if (gContainerCls) HSDInstallTrio();
+    if (gSwiftBarCls) HSDInstallUpdateHook();
+    HSDInstallFeedGap(); // v1.3：信息流头像间距修正（独立一节，幂等）
+    if (!gInstalled && gSwiftBarCls && gContainerCls) gInstalled = YES;
+}
+
+@interface HPSDLoader : NSObject
+@end
+@implementation HPSDLoader
++ (void)load {
+    HSDEnsureStart();
+    HSDInstall();
+    // 主队列起来后走有界启动序列（约 30 秒自停、首填成功即停，见 HSDLaunchStep）；
+    // +1.5s / +3.5s 两次单发补装钩与 v1.1 同（均为单发、非周期调度）。
+    dispatch_async(dispatch_get_main_queue(), ^{ HSDInstall(); HSDStartLaunchSequence(); });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{ HSDInstall(); });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.5 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{ HSDInstall(); });
+}
+@end

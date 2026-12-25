@@ -1,18 +1,16 @@
-// HPSelfDraw-v1.7.m — 喂数版（feed-only）：底层补丁路线的数据面（v125 戳版 + 主程序 4 字节 NOP 专用）
-// v1.7 增量（对 v1.6 的唯一改动：图标白底修复，见 HSDResize28 上方的
-//   「白底恢复」节）：icon-recon/RECON 定案——服务器图标本身是透明字形，
-//   填充管线（opaque=NO + AlwaysOriginal）逐字沿 v1.1、不可能造出白底；
-//   真机上按钮模型图在到达填充前已被 App 内部按其自有不透明栏的底色
-//   预合成拍平（浅色为白板、深色为近黑板），在玻璃栏上即成白方块。
-//   修复：在 HSDResize28 入口加一道严格设门的 alpha 恢复——源图须全
-//   不透明、边框为均匀的近白/近黑「板色」、其余像素近单色地分布在
-//   板色→字形色线段上、且字形覆盖率落在字形带（6%–40%，徽章变体约
-//   55% 自动弃权）内，四门全过才按 α = 像素到板色的投影参数重建透明
-//   通道（颜色统一取字形色）；任一门不过整图原样放行（v128 时代的透
-//   明图状态恒为无操作、零回归）。深浅两态对称。离线自检（Python 同
-//   算法移植）：12 张服务器原图全弃权、人工拍平的日/夜字形恢复后
-//   alpha 平均误差 ≤0.08/255、多色图与拍平徽章均弃权（见 v1.7
-//   AUDIT.md）。其余与 v1.6 逐字同口径；v1.2 禁区全保留。
+// HPSelfDraw-v1.9.m — 喂数版（feed-only）：底层补丁路线的数据面（v125 戳版 + 主程序 4 字节 NOP 专用）
+// v1.9 增量（对 v1.4 的唯一改动，试验版：原生滚动最小化，见
+//   scrollhide-recon/RECON.md 与文内「滚动最小化」节）：在容器捕获口
+//   HSDEnsureContainer（每次填充尝试必经、即既有触发点）顺带守卫式设置
+//   容器 tabBarMinimizeBehavior = onScrollDown——纯运行时动态调用
+//   （NSSelectorFromString + objc_msgSend，本文件以 16.5 SDK 构建、无
+//   链接期符号）；枚举原始值按头文件惯例取 2（automatic=0 / never=1 /
+//   onScrollDown=2 / onScrollUp=3），写入后回读校验，回读不符即静默放弃
+//   并置回 automatic(0)，失败累计 3 次永久停试。已达标后每次调用只做
+//   一次回读比对（幂等、无写）。无新增调度点、无日志、无定时器；
+//   其余（喂数本体 / 自愈 / 启动序列 / 间距节 / 禁区口径）与 v1.4 逐字
+//   同口径。用户已接受「缩成小胶囊」形态；唯一待验证点为系统在虎扑
+//   首页多层嵌套里能否找到真滚动视图，只能真机定音。
 // v1.4 增量（对 v1.3 的改动仅三处，均为「空栏」定案修复，底栏喂数本体与
 //   信息流间距节逐字不变）：EMPTYBAR-RECON 定案——v1.2 的有界启动序列
 //   约 4 秒自停，全新安装时底栏 config 走网络、无缓存，填充的 allReady
@@ -84,7 +82,6 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <string.h>
-#import <math.h>
 
 #pragma mark - 计时（仅供落定/启动窗判据；v1.2 起无任何日志设施）
 
@@ -388,6 +385,45 @@ static void HSDInstallTrio(void) {
     }
 }
 
+#pragma mark - 滚动最小化（v1.9 新增，试验版；原生 tabBarMinimizeBehavior）
+// 机制（scrollhide-recon/RECON.md Q1/Q5 已验证）：iOS 26 的
+// UITabBarController.tabBarMinimizeBehavior = onScrollDown 时，上滑
+// （内容下滚）底栏缩成只剩当前 tab 的小玻璃胶囊、下滑展开。属性挂在
+// 控制器实例上：深浅/青少年重建只重建数据栏、控制器不换，设置不丢；
+// 本函数仍挂在每次填充尝试必经的 HSDEnsureContainer 上反复核对，属
+// 同一触发链的重贴（与标题色回读同理），不新增任何调度点。
+// 运行时动态设置：本文件以 iOS 16.5 SDK 构建、头文件无此符号，全程
+// NSSelectorFromString + objc_msgSend，不引用链接期符号；设备 iOS 27
+// 实现齐备，respondsToSelector 双守卫（setter/getter 缺一即静默返回）。
+// 枚举原始值【待验证】：按头文件惯例 automatic=0 / never=1 /
+// onScrollDown=2 / onScrollUp=3，本机 SDK 无头文件可核——故写入后必
+// 回读校验：回读 == 2 才算落定；回读不符即置回 automatic(0) 还原系
+// 统默认并计一次失败，失败累计 3 次永久停试（gMinimizeGaveUp），全程
+// 静默、不重试纠缠。已达标时每次调用只回读一次比对、无写（幂等）。
+// 本节不写任何栏视图状态：不动 frame/hidden/transform、不碰 items，
+// 最小化动画与滚动视图发现全部由系统负责（手动抢栏路线已失败，不试）。
+
+static int gMinimizeFails = 0;
+static BOOL gMinimizeGaveUp = NO;
+
+static void HSDApplyMinimizeBehavior(void) {
+    if (gMinimizeGaveUp || !gContainer) return;
+    SEL setSel = NSSelectorFromString(@"setTabBarMinimizeBehavior:");
+    SEL getSel = NSSelectorFromString(@"tabBarMinimizeBehavior");
+    if (![gContainer respondsToSelector:setSel]) return;
+    if (![gContainer respondsToSelector:getSel]) return;
+    const NSInteger kAutomatic = 0;
+    const NSInteger kOnScrollDown = 2; // 惯例值，落定以回读为准（见节头）
+    NSInteger cur = ((NSInteger (*)(id, SEL))objc_msgSend)(gContainer, getSel);
+    if (cur == kOnScrollDown) return; // 已达标：幂等，无写
+    ((void (*)(id, SEL, NSInteger))objc_msgSend)(gContainer, setSel, kOnScrollDown);
+    NSInteger back = ((NSInteger (*)(id, SEL))objc_msgSend)(gContainer, getSel);
+    if (back == kOnScrollDown) return; // 写入 + 回读校验通过
+    // 回读不符：静默放弃，置回 automatic 还原系统默认；累计 3 次永久停试。
+    ((void (*)(id, SEL, NSInteger))objc_msgSend)(gContainer, setSel, kAutomatic);
+    if (++gMinimizeFails >= 3) gMinimizeGaveUp = YES;
+}
+
 #pragma mark - 容器定位（从窗口根 VC 递归找，沿 v0.9）
 
 static UIViewController *HSDFindContainerIn(UIViewController *vc, int depth) {
@@ -416,10 +452,14 @@ static UIViewController *HSDFindContainer(void) {
 // 容器定位的事件化入口（v1.1 由轮询负责，v1.2 改由启动序列与每次填充
 // 尝试按需调用）：已找到直接返回；未找到才走一遍窗口树，找到即 retain。
 static BOOL HSDEnsureContainer(void) {
-    if (gContainer) return YES;
+    if (gContainer) {
+        HSDApplyMinimizeBehavior(); // v1.9：既有触发点上顺带核对最小化设置（幂等）
+        return YES;
+    }
     UIViewController *found = HSDFindContainer();
     if (!found) return NO;
     gContainer = (UITabBarController *)[found retain];
+    HSDApplyMinimizeBehavior(); // v1.9：容器刚捕获即首设
     return YES;
 }
 
@@ -536,168 +576,10 @@ static void HSDColorReadback(int gen, int retriesLeft) {
 
 #pragma mark - 填充（数据栏按钮 → 系统栏 item；幂等）
 
-#pragma mark - 白底恢复（v1.7 新增；RECON Option A）
-
-// 定案背景（icon-recon/RECON.md）：服务器图标原图是透明字形，填充的缩图
-// 管线（opaque=NO + AlwaysOriginal，逐字沿 v1.1）不可能造出白底——真机
-// 上按钮的模型图在到达填充前，已被 App 按其自有不透明栏的底色预合成拍
-// 平（浅色模式拍成白板、深色模式拍成近黑板），原样搬上玻璃栏即成方块。
-// 本函数在缩图前做一道「严格设门」的 alpha 恢复：四门全过才动手，任一
-// 不过返回 nil、调用方整图原样放行（服务器透明图、多色图、徽章变体都
-// 在门外，v128 时代的正常状态恒为无操作）。
-//   门A 全不透明：任一像素 alpha < 250 即弃权（已有透明通道的不碰）。
-//   门B 板色均匀：边框环（宽 max(1, min(W,H)/72)）均值即板色 P；环内每
-//       像素距 P ≤ 20；P 近中性（通道极差 ≤ 16）且近白（min ≥ 230）或
-//       近黑（max ≤ 25）。
-//   门C 字形单色：最远像素距 P 须 ≥ 60（对比度）；字形色 G = 核心像素
-//       （距 P ≥ 0.75×最远距）均值；每个距 P > 24 的像素投影到线段
-//       P→G 上，垂距须 ≤ 28、参数 t ∈ [-0.05, 1.10]（近单色含抗锯齿
-//       混色）；t ≥ 0.08 的像素占比（覆盖率）须落在 [6%, 40%]——真字形
-//       约 22–26%，徽章变体约 55%，在门外弃权，绝不把徽章碾成团。
-//   恢复：α = clamp(t, 0, 1)，颜色统一取 G（预乘形式写入），深浅两态
-//       对称（板/字形谁亮谁暗只取决于 P、G 的实际取值）。
-// 像素处理逐像素独立、与位置无关，边框门对上下翻转对称——输入位图上下
-// 颠倒与否不影响判定与输出朝向（输出位图按同一索引约定回写）。
-// 全程静默：任何异常/不支持形态都弃权，无日志、无 I/O。
-static UIImage *HSDRecoverFlattenedGlyph(UIImage *src) {
-    CGImageRef cg = src ? src.CGImage : NULL;
-    if (!cg) return nil;
-    size_t W = CGImageGetWidth(cg);
-    size_t H = CGImageGetHeight(cg);
-    if (W < 8 || H < 8 || W * H > 1048576) return nil;
-    size_t bpr = W * 4;
-    unsigned char *inBuf = (unsigned char *)calloc(H, bpr);
-    if (!inBuf) return nil;
-    UIImage *result = nil;
-    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-    CGContextRef ctx = CGBitmapContextCreate(inBuf, W, H, 8, bpr, cs,
-        (CGBitmapInfo)(kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big));
-    if (ctx) {
-        CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)W, (CGFloat)H), cg);
-        CGContextRelease(ctx);
-        size_t N = W * H;
-        // 门A：全不透明
-        BOOL gateA = YES;
-        for (size_t i = 0; i < N; i++) {
-            if (inBuf[i * 4 + 3] < 250) { gateA = NO; break; }
-        }
-        if (gateA) {
-            // 门B：边框环 → 板色 P
-            size_t bw = (W < H ? W : H) / 72;
-            if (bw < 1) bw = 1;
-            double sumP[3] = {0, 0, 0};
-            size_t cntB = 0;
-            for (size_t y = 0; y < H; y++) {
-                for (size_t x = 0; x < W; x++) {
-                    if (x < bw || x >= W - bw || y < bw || y >= H - bw) {
-                        const unsigned char *p = inBuf + (y * W + x) * 4;
-                        sumP[0] += p[0]; sumP[1] += p[1]; sumP[2] += p[2];
-                        cntB++;
-                    }
-                }
-            }
-            double P[3] = {sumP[0] / cntB, sumP[1] / cntB, sumP[2] / cntB};
-            BOOL gateB = YES;
-            for (size_t y = 0; y < H && gateB; y++) {
-                for (size_t x = 0; x < W; x++) {
-                    if (x < bw || x >= W - bw || y < bw || y >= H - bw) {
-                        const unsigned char *p = inBuf + (y * W + x) * 4;
-                        double d0 = p[0] - P[0], d1 = p[1] - P[1], d2 = p[2] - P[2];
-                        if (d0 * d0 + d1 * d1 + d2 * d2 > 400.0) { gateB = NO; break; }
-                    }
-                }
-            }
-            double pMin = fmin(P[0], fmin(P[1], P[2]));
-            double pMax = fmax(P[0], fmax(P[1], P[2]));
-            if (pMax - pMin > 16.0) gateB = NO;
-            if (!(pMin >= 230.0 || pMax <= 25.0)) gateB = NO;
-            if (gateB) {
-                // 门C：字形色 G 与单色性
-                double dmax2 = 0;
-                for (size_t i = 0; i < N; i++) {
-                    const unsigned char *p = inBuf + i * 4;
-                    double d0 = p[0] - P[0], d1 = p[1] - P[1], d2 = p[2] - P[2];
-                    double dd = d0 * d0 + d1 * d1 + d2 * d2;
-                    if (dd > dmax2) dmax2 = dd;
-                }
-                if (dmax2 >= 3600.0) {
-                    double coreThresh = 0.5625 * dmax2;
-                    double sumG[3] = {0, 0, 0};
-                    size_t cntG = 0;
-                    for (size_t i = 0; i < N; i++) {
-                        const unsigned char *p = inBuf + i * 4;
-                        double d0 = p[0] - P[0], d1 = p[1] - P[1], d2 = p[2] - P[2];
-                        if (d0 * d0 + d1 * d1 + d2 * d2 >= coreThresh) {
-                            sumG[0] += p[0]; sumG[1] += p[1]; sumG[2] += p[2];
-                            cntG++;
-                        }
-                    }
-                    double G[3] = {sumG[0] / cntG, sumG[1] / cntG, sumG[2] / cntG};
-                    double v[3] = {G[0] - P[0], G[1] - P[1], G[2] - P[2]};
-                    double denom = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
-                    if (denom >= 3600.0) {
-                        BOOL gateC = YES;
-                        size_t cntCov = 0;
-                        for (size_t i = 0; i < N; i++) {
-                            const unsigned char *p = inBuf + i * 4;
-                            double d0 = p[0] - P[0], d1 = p[1] - P[1], d2 = p[2] - P[2];
-                            double dist2 = d0 * d0 + d1 * d1 + d2 * d2;
-                            double t = (d0 * v[0] + d1 * v[1] + d2 * v[2]) / denom;
-                            if (t >= 0.08) cntCov++;
-                            if (dist2 > 576.0) {
-                                double perp2 = dist2 - t * t * denom;
-                                if (perp2 > 784.0 || t < -0.05 || t > 1.10) { gateC = NO; break; }
-                            }
-                        }
-                        double coverage = (double)cntCov / (double)N;
-                        if (coverage < 0.06 || coverage > 0.40) gateC = NO;
-                        if (gateC) {
-                            // 恢复：α = clamp(t)，颜色 = G（预乘写入）
-                            unsigned char *outBuf = (unsigned char *)calloc(H, bpr);
-                            if (outBuf) {
-                                for (size_t i = 0; i < N; i++) {
-                                    const unsigned char *p = inBuf + i * 4;
-                                    double d0 = p[0] - P[0], d1 = p[1] - P[1], d2 = p[2] - P[2];
-                                    double t = (d0 * v[0] + d1 * v[1] + d2 * v[2]) / denom;
-                                    if (t < 0) t = 0;
-                                    if (t > 1) t = 1;
-                                    unsigned char *q = outBuf + i * 4;
-                                    q[0] = (unsigned char)lround(G[0] * t);
-                                    q[1] = (unsigned char)lround(G[1] * t);
-                                    q[2] = (unsigned char)lround(G[2] * t);
-                                    q[3] = (unsigned char)lround(255.0 * t);
-                                }
-                                CGContextRef octx = CGBitmapContextCreate(outBuf, W, H, 8, bpr, cs,
-                                    (CGBitmapInfo)(kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big));
-                                if (octx) {
-                                    CGImageRef ocg = CGBitmapContextCreateImage(octx);
-                                    if (ocg) {
-                                        result = [UIImage imageWithCGImage:ocg scale:src.scale orientation:src.imageOrientation];
-                                        CGImageRelease(ocg);
-                                    }
-                                    CGContextRelease(octx);
-                                }
-                                free(outBuf);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if (cs) CGColorSpaceRelease(cs);
-    free(inBuf);
-    return result;
-}
-
 // 源图是 144x144px@1x（=144pt），不缩直接塞进 item 会撑爆；统一缩到 28x28pt、
 // 按屏幕 scale 出图，渲染模式钉 AlwaysOriginal（沿 v0.9）。
-// v1.7：缩图前先过白底恢复——被 App 拍平的字形图先还原透明通道，没被
-// 拍平的（恢复函数弃权）整图原样走原管线，行为与 v1.6 一致。
 static UIImage *HSDResize28(UIImage *src) {
     if (!src || src.size.width <= 0 || src.size.height <= 0) return nil;
-    UIImage *work = HSDRecoverFlattenedGlyph(src);
-    if (!work) work = src;
     CGSize sz = CGSizeMake(28, 28);
     UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
     fmt.scale = [UIScreen mainScreen].scale;
@@ -705,7 +587,7 @@ static UIImage *HSDResize28(UIImage *src) {
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:sz format:fmt];
     UIImage *out = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
         (void)ctx;
-        [work drawInRect:CGRectMake(0, 0, 28, 28)];
+        [src drawInRect:CGRectMake(0, 0, 28, 28)];
     }];
     [renderer release];
     if (!out) return nil;
@@ -751,7 +633,7 @@ static void HSDAttemptFillBody(const char *via) {
         id imgH = HPGetObj(btn, @"hightlightImage");
         id colN = HPGetObj(btn, @"normalTitleColor");
         id colH = HPGetObj(btn, @"highlightTitleColor");
-        int ready = (imgN) ? 1 : 0;
+        int ready = (title.length > 0 && imgN) ? 1 : 0;
         if (!ready) allReady = NO;
         [mask appendFormat:@"%d", ready];
         [sig appendFormat:@"|%@|%p|%p|%p|%p", title ? title : @"", (void *)imgN, (void *)imgH, (void *)colN, (void *)colH];
