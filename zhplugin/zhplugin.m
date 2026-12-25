@@ -399,53 +399,73 @@
 //     v3.12 子块之前（v3.12 无记录时会 return，放其后会被截
 //     断；v3.12 的 return 本身保持不动）。其余功能（玻璃/纯
 //     黑/设置/二级页跟随/v3.10–3.12/v4.3 拦截）逐字不动。
-//   v4.5（2026-12-25，试验版：段内容填充，验证系统透镜对段
-//     内真内容的原生变色/放大）：命题——v4 起借系统透镜的透
-//     明分段控件段内是空的（空标题、无图），用户看到的图标/
-//     文字是盖在最上层的显示按钮画的；透镜滑过时压的是空
-//     段，被压图标文字不变色、不放大，与大众点评那种「透镜
-//     滑到哪、压住的 tab 图标文字就地变色+放大」的纯原生效果
-//     差一层。本版只改底栏内容层这一件事：把图标+标题真正
-//     塞进段里，验证透镜是否对段内真内容做原生变色/放大
-//     （静态层面只能核到内容落位与渲染口径，变色是否成立只
-//     能真机慢拖判读，未实测前不称已实现）。
-//     改法：①段内容——每轮维护按槽位把 item 的图标（取图
-//     管线 ZHItemIcon 的现成当前帧，与按钮时代同一张图）与
-//     标题（titleLable 原文）同步进段：标题逐字比对后
-//     setTitle、图按源图指针比对后 setImage（两态/主题换图
-//     均为换图对象，指针变才重落段；无变化零写入，不扰动
-//     透镜）；段图经 ZPImageForSegment 规格化为 28×28pt
-//     （与原按钮图标框同尺寸；点尺寸偏离或头像时用渲染器
-//     aspect-fit 落位，头像另做圆形裁剪、补回原图层圆角观
-//     感），普通图标 renderingMode 钉 AlwaysTemplate（原
-//     iconImageView 靠 tintColor 两态上色——按钮时代专门抄
-//     srcTint 即为此；模板图在段内由控件按文字属性色染
-//     色，也是透镜变色的前提），头像恒 AlwaysOriginal 不染
-//     色。段宽保持等宽定档（apportionsSegmentWidthsBy-
-//     Content=NO 明示），段内纵向排布交控件原生布局（图上
-//     字下，与原按钮排布同构）。②段文字属性——normal 取未
-//     选中 item 的标题字体/色、selected 取选中 item 自家的
-//     标题色（均为原栏现抄的知乎两态口径、非插件自调
-//     色），字体/两色以指针比对缓存、无变化不重设；拖动途
-//     中被压内容的变色不设任何自有逻辑、全交系统透镜，不
-//     跟它抢。③按钮瘦身——ZPNavButton 删图标/标题两子视
-//     图与 zpSyncIcon/zpSyncTitle、选中弹跳、setHighlighted
-//     按压反馈（v4 起按钮不吃触摸、按压本就不触发；弹跳原
-//     挂按钮图标、图标入段后一并退场，反馈交透镜），只剩
-//     bar+model 回链数据与角标/红点两子视图；按钮本体仍全
-//     透明、不拦截触摸，角标坐标锚不变（段内图标同为
-//     28×28 居中、同槽同格）。点击路由仍走分段控件
-//     valueChanged/同槽补路由 → zpRouteSegment → 原链，逐
-//     字未动。④诊断「玻璃导航」块加段内容实况（每段图有
-//     无/尺寸/renderingMode/标题）与按钮瘦身审计（图标/标
-//     题子视图数、应 0/0）。
-//     代价：知乎原 tab 图标是 Lottie 动图，段内只能放一张
-//     静态图——取的是取图管线现成的当前帧（与按钮时代所见
-//     同一张），Lottie 播放动画在段内没有；「我的」头像在
-//     段内为静态图（渲染时裁圆），原版头像的图层圆角改为
-//     图像级裁剪。胶囊几何 364×62、玻璃面、纯黑段、设置
-//     开关、二级页跟随隐藏、段4 全部拦截（v3.10–v4.4）逐
-//     字不动。回滚 = v4.4。
+//
+//   v4.6（2026-12-25，第 0 期探针：独立 UITabBar 形态观察）：
+//     v4.5 已实测证伪「分段控件段内塞真内容能换来透镜变色」，
+//     用户拍板学虎扑走通的换栏路线。侦察定案（见
+//     recon-native-bar.md）：知乎容器 ZHInitialTabBarController
+//     是 ZHViewController 子类、非 UITabBarController（另有同构
+//     的 ZHExploreATabBarController），原栏 ZHTabBarNew 是
+//     addSubview+Masonry 钉在控制器 view 底部的普通子视图，无
+//     系统栏槽位；路由是对象制、唯一漏斗
+//     [bar didClickTabBarItem:model]；深浅不重建栏（就地换
+//     肤）；配置刷新只重填同实例 items。硬约束：controller 的
+//     tabBar 属性必须永远指向原栏（数据源），绝不改指新栏
+//     （construct 会往属性对象发 ZHTab 语义消息、指错必崩）。
+//     全案唯一静态不可判的点：独立 UITabBar 在普通 VC 里是
+//     否浮成悬浮玻璃胶囊、_UITabBarItemPlatterView 透镜是否
+//     合成、滑过内容是否变色——本版即为验此而设的显示层探
+//     针，不接管任何功能：
+//       ①启用条件：玻璃开关 ON 即探针模式（替代自建胶囊
+//         host 的显示）；玻璃关 = v4.4 原样。其余开关组合
+//         行为与 v4.4 一致。
+//       ②原栏处置与 v4.4 相反：探针模式下不摘原栏——它留
+//         在原父视图原位照常工作（在下层、是唯一的功能
+//         栏）；探针 UITabBar 加在同一父视图、同一 frame、
+//         层级在原栏之上，userInteractionEnabled=NO，点击全
+//         部穿透到原栏。摘除状态机加守卫：探针未判兜底
+//         （未试/构建中/在位）时 ZHNavDetachBar 一律不摘，
+//         防出生钩/清扫把功能栏摘掉。
+//       ③填充：现行取数管线（bar.items 动态读、排除
+//         identifier 8）建真 UITabBarItem——title、未选帧
+//         image、选中帧 selectedImage（两态帧经逐 model 缓
+//         存跨轮补齐，自建离树 item 可翻 themeSelected 同步
+//         补另一帧、已有视图不碰其主题态）、两态标题属性经
+//         UITabBarAppearance 逐项抄现行口径（未选抄未选
+//         item 的 titleLable 字体/色、选中抄选中 item 的；
+//         iconColor 抄 iconImageView 的 srcTint 两态）；图
+//         标规格化 24×24（模型 appearance.imageSize 24 口
+//         径），普通图标 AlwaysTemplate、头像 AlwaysOriginal
+//         并圆形裁剪。数字角标 badgeValue ← model.badgeText
+//         （数字型时）；纯红点 redDotShown 本期不做浮层
+//         （探针只验形态，消息 tab 本期只有数字角标，红点
+//         缺席是已知取舍、非故障）。
+//       ④同步（复用现行维护轮次、不新造定时器）：
+//         selectedItem 跟随原栏当前选中 model（点下层原栏
+//         切页、探针透镜随之移动是核心观察项）；frame /
+//         hidden 跟随原栏（setHidden: 钩子同轮对齐 + 每轮
+//         以原栏实值对账）；overrideUserInterfaceStyle 按
+//         原栏 themeDark 钉住，主题翻转后签名变化触发重建
+//         两态图/色；模型数组变化（配置刷新）整表重建
+//         items（签名 = identifiers + 主题 + 每 model 当前
+//         图指针/标题/角标，无变化零重建）。
+//       ⑤安全兜底：探针构建失败（UITabBar 类缺失、
+//         models<2、item 视图取不到、构建异常、原栏未入
+//         树）→ 置兜底态、本轮回落 v4.4 自建胶囊路径（摘
+//         栏+建胶囊），功能零损耗；兜底原因与累计次数进
+//         诊断。后续维护轮次仍先试探针（数据就绪后可自
+//         动接管：先放回原栏再建探针、摘除守卫在构建中
+//         态压住出生钩，防放回即被摘的死循环）。
+//       ⑥诊断加探针块：状态/兜底次数与原因、探针在树与
+//         否、frame、属主控制器类名（ZHInitial 或
+//         ZHExploreA）、子树全量 dump 并标注
+//         _UITabBarItemPlatterView / _UILiquidLensView 在不
+//         在、每 item 视图帧与 selected 状态。
+//     本期明确没做：探针点击路由（userInteractionEnabled=NO、
+//     不设 delegate，点击全归下层原栏）、纯红点浮层、形态判
+//     读（胶囊浮起/透镜变色只能真机看，未实测前不称成立）。
+//     其余功能（自建胶囊兜底形态、纯黑、段4 拦截
+//     v3.10–v4.4、设置开关、二级页跟随）与 v4.4 逐字一致。
 //
 //// 纯黑背景口径（本轮静态定案，详见 PATCH_NOTES v3 段）：
 //   知乎颜色总发色点是 ZHThemeManage（ZHCoreTheme）：
@@ -508,8 +528,6 @@ static char kNavHostKey;   // 自建导航容器（透明 UIView，挂 keyWindow
 static char kNavGlassKey;  // 导航玻璃面（ZPGlassView，垫在容器内 index 0）
 static char kNavSegKey;    // 透明分段控件（ZPGlassSegmentedControl N 段，借系统透镜，v4/v4.2）
 static char kNavSegBarKey; // 分段控件回指原栏（ASSIGN，路由取 model 用，v4）
-static char kNavSegSrcKey;   // 分段内容同步缓存：每段上轮源图（NSMutableArray，RETAIN，v4.5）
-static char kNavSegAttrKey;  // 分段文字属性缓存：上轮字体/未选色/选中色（NSMutableArray，RETAIN，v4.5）
 static char kNavBtnsKey;   // 显示按钮数组（NSMutableArray<ZPNavButton>，与恢复的 tab 一一对应，v4.2）
 static char kNavModelsKey; // 上轮恢复的 model 数组（NSArray，占位宽度/诊断用，v4.2）
 static char kNavMadeItemsKey; // 自建 item 视图缓存（NSMutableArray，离树持有读数据，v4.2）
@@ -522,6 +540,11 @@ static char kNavIdentifiedKey; // 槽位已确切识别（bar.items 全量读到
 static char kNavFollowKey;    // 跟随状态：知乎最近一次要求原栏隐藏与否（NSNumber BOOL，v3.9）
 static char kNavFollowSrcKey; // 最近一次跟随信号来源（NSString，v3.9，诊断用）
 static char kNavFollowCntKey; // 跟随信号计数（NSNumber，v3.9，诊断用）
+static char kNavProbeKey;      // 探针原生栏（UITabBar，RETAIN，v4.6）
+static char kNavProbeStateKey; // 探针状态（NSNumber：0未试/1构建中/2在位/3兜底，v4.6）
+static char kNavProbeReasonKey;// 最近一次兜底原因（NSString，RETAIN，v4.6，诊断用）
+static char kNavProbeFailCntKey;// 兜底触发累计次数（NSNumber，v4.6，诊断用）
+static char kNavProbeSigKey;   // 上轮探针 items 构建签名（NSString，RETAIN，v4.6）
 static char kSchedKey;     // 已排队布局标记
 static char kLayoutLockKey; // layoutSubviews 重入锁（per-instance）
 static char kGestureKey;   // 长按兜底手势（RETAIN）
@@ -578,6 +601,8 @@ static void ZHRequestApply(UIView *bar); // 前置声明，定义在布局节
 static void ZHNavDetachBar(UIView *bar); // 前置声明，定义在布局节（出生钩摘除原栏用）
 static BOOL ZHNavIsBuilt(UIView *bar); // 前置声明，定义在布局节（安装段启动清扫用）
 static void ZHNavKickRetry(UIView *bar); // 前置声明，定义在布局节（安装段启动清扫用）
+static BOOL ZPProbeSync(UIView *bar); // 前置声明，定义在探针节（v4.6：探针原生栏同步，返回是否在位）
+static void ZPAppendProbeDiag(NSMutableString *s, UIView *bar); // 前置声明，定义在探针节（v4.6）
 static UIWindow *ZPKeyWindow(void); // 前置声明，定义在布局节（导航落位用）
 static NSString *ZPBuildDiagnostics(void); // 前置声明，定义在设置页节（诊断行）
 static void ZPAppendBannerDiag(NSMutableString *s); // 前置声明，定义在横幅拦截节（v3.10）
@@ -818,23 +843,18 @@ static ZPGlassView *ZHMakeNavGlassView(CGRect frame) {
 // 点选弹跳门控（v3.1）：用户经自建按钮点选过至少一次才为 YES——
 // 选中图标的 1.15 弹跳只跟用户点选驱动的切换，冷启首落位与程序
 // 化切换保持安静。由 handler 的 zhPluginNavTapped: 在回链前置位。
-// v4.5 起弹跳随按钮图标退场，本旗标只剩路由侧的置位记录、无读
-// 者（保留置位动作与注释，供日后判读点选来源）。
 static BOOL gNavUserTapped = NO;
 
 #pragma mark - 自建导航按钮（数据从原栏 item 抄，几何自定）
 
-// ZPNavButton：自建导航的单只按钮（UIControl）。v4.5 起瘦身：
-// 图标与标题已移进分段控件的段内（让系统透镜能对真内容变色/
-// 放大，见文件头 v4.5 段），按钮不再绘制图标/标题，只保留两
-// 职：点击回链所需的 bar+model（经 handler 的 zhPluginNav-
-// Tapped: 回原栏 didClickTabBarItem:，原 item 的 itemControl-
-// Click 同一入口），与消息角标/红点的承载（角标/红点是段外
-// 的小面积覆盖层，坐标锚在段内图标的右上角——段内图标与原按
-// 钮图标同为 28×28 居中、同槽同格，锚点口径不变）。按钮本体
-// userInteractionEnabled=NO（v4 起触摸全归分段控件）、无任何
-// 不透明像素（角标/红点的小区域除外）。
+// ZPNavButton：自建导航的单只按钮（UIControl）。内容只有图标在
+// 上、标题在下，数据每轮维护时从原栏 item 视图同步（图标/头像
+// 图、标题文、字体、色值——原栏选中/主题变化后图色随之变，两态
+// 自动跟随）。点击经 handler 的 zhPluginNavTapped: 回原栏
+// didClickTabBarItem:（原 item 的 itemControlClick 同一入口）。
 @interface ZPNavButton : UIControl {
+    UIImageView *_iconView;
+    UILabel *_titleLabel;
     UILabel *_badgeLabel; // 未读角标（数字，v4.2 从原 item redDotLabel 同步）
     UIView *_dotView;     // 未读红点（无数字，v4.2 从 dotContainerView 同步）
     UIView *_bar;   // assign：原栏（按钮由 associated 挂在原栏上，生命周期从属原栏）
@@ -844,18 +864,23 @@ static BOOL gNavUserTapped = NO;
 - (void)zpSetBar:(UIView *)bar model:(id)model;
 - (UIView *)zpBar;
 - (id)zpModel;
+- (void)zpSyncIcon:(UIImage *)img avatar:(BOOL)avatar srcTint:(UIColor *)tint;
+- (void)zpSyncTitle:(NSString *)title font:(UIFont *)font color:(UIColor *)color;
 - (void)zpSyncBadgeText:(NSString *)text visible:(BOOL)visible
              dotVisible:(BOOL)dotVisible bgColor:(UIColor *)bg font:(UIFont *)font;
 - (void)zpSetNavSelected:(BOOL)sel;
-// 诊断审计（v4.5）：按钮内残留的图标类/标题类子视图数（瘦身后应恒为 0/0）
-- (NSInteger)zpIconSubviewCount;
-- (NSInteger)zpTitleSubviewCount;
 @end
 
 @implementation ZPNavButton
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
-        self.userInteractionEnabled = NO; // v4：纯显示层，触摸全归分段控件（v4.5 起只剩角标/红点）
+        self.userInteractionEnabled = NO; // v4：纯显示层（图标/文字），触摸全归分段控件
+        _iconView = [[UIImageView alloc] initWithFrame:CGRectZero];
+        _iconView.contentMode = UIViewContentModeScaleAspectFit;
+        [self addSubview:_iconView];
+        _titleLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+        _titleLabel.textAlignment = NSTextAlignmentCenter;
+        [self addSubview:_titleLabel];
         _badgeLabel = [[UILabel alloc] initWithFrame:CGRectZero];
         _badgeLabel.textAlignment = NSTextAlignmentCenter;
         _badgeLabel.textColor = [UIColor whiteColor];
@@ -875,6 +900,8 @@ static BOOL gNavUserTapped = NO;
     return self;
 }
 - (void)dealloc {
+    [_iconView release];
+    [_titleLabel release];
     [_badgeLabel release];
     [_dotView release];
     [_model release];
@@ -883,9 +910,9 @@ static BOOL gNavUserTapped = NO;
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat w = self.bounds.size.width;
-    // 角标贴段内图标右上角（原版 redDotLabel 同位；段内图标同为
-    // 28×28、在槽内水平居中，锚点与 v4.4 按钮自绘图标时一致）：
-    // 高 16、宽随文字
+    _iconView.frame = CGRectMake((w - 28) / 2, 9, 28, 28);
+    _titleLabel.frame = CGRectMake(0, 40, w, 13);
+    // 角标贴图标右上角（原版 redDotLabel 同位）：高 16、宽随文字
     CGFloat bw = MAX(16, [_badgeLabel sizeThatFits:CGSizeMake(60, 16)].width + 8);
     _badgeLabel.frame = CGRectMake((w + 28) / 2 - 8, 3, bw, 16);
     _dotView.frame = CGRectMake((w + 28) / 2 - 6, 6, 8, 8);
@@ -896,6 +923,21 @@ static BOOL gNavUserTapped = NO;
 }
 - (UIView *)zpBar { return _bar; }
 - (id)zpModel { return _model; }
+- (void)zpSyncIcon:(UIImage *)img avatar:(BOOL)avatar srcTint:(UIColor *)tint {
+    if (_iconView.image != img) _iconView.image = img;
+    if (tint && _iconView.tintColor != tint) _iconView.tintColor = tint;
+    // 头像圆形、图标方形：只在形态变化时写 layer（幂等）
+    CGFloat want = avatar ? 14 : 0;
+    if (_iconView.layer.cornerRadius != want) {
+        _iconView.layer.cornerRadius = want;
+        _iconView.layer.masksToBounds = avatar;
+    }
+}
+- (void)zpSyncTitle:(NSString *)title font:(UIFont *)font color:(UIColor *)color {
+    if (title && ![title isEqualToString:_titleLabel.text]) _titleLabel.text = title;
+    if (font && _titleLabel.font != font) _titleLabel.font = font;
+    if (color && _titleLabel.textColor != color) _titleLabel.textColor = color;
+}
 - (void)zpSyncBadgeText:(NSString *)text visible:(BOOL)visible
              dotVisible:(BOOL)dotVisible bgColor:(UIColor *)bg font:(UIFont *)font {
     if (text && ![text isEqualToString:_badgeLabel.text]) {
@@ -910,24 +952,36 @@ static BOOL gNavUserTapped = NO;
     if (_dotView.hidden == showDot) _dotView.hidden = !showDot;
 }
 - (void)zpSetNavSelected:(BOOL)sel {
-    // v4.5：按钮已无图标子视图，原先挂在按钮图标上的选中弹跳
-    // （v3.1）随内容层入段一并退场——选中反馈交给系统透镜；
-    // 本方法只记选中态。setHighlighted: 按压反馈同理退场（其
-    // 覆写只碰图标/标题，且 v4 起按钮不吃触摸、本就不触发，
-    // 故整段删除、不留空壳）。
+    BOOL was = _navSelected;
     _navSelected = sel;
+    // 选中弹跳（v3.1）：NO→YES 且由用户点选驱动（gNavUserTapped）
+    // 时，图标先撑到 1.15 再以低阻尼弹簧回弹归位（过冲即弹跳感）；
+    // 冷启首落位/程序化切换不弹。
+    if (sel && !was && gNavUserTapped) {
+        _iconView.transform = CGAffineTransformMakeScale(1.15, 1.15);
+        [UIView animateWithDuration:0.5 delay:0 usingSpringWithDamping:0.45
+             initialSpringVelocity:0
+                            options:UIViewAnimationOptionBeginFromCurrentState
+                         animations:^{ _iconView.transform = CGAffineTransformIdentity; }
+                         completion:nil];
+    }
 }
-- (NSInteger)zpIconSubviewCount {
-    NSInteger c = 0;
-    for (UIView *v in self.subviews)
-        if ([v isKindOfClass:[UIImageView class]]) c++;
-    return c;
-}
-- (NSInteger)zpTitleSubviewCount {
-    NSInteger c = 0;
-    for (UIView *v in self.subviews)
-        if ([v isKindOfClass:[UILabel class]] && v != _badgeLabel) c++;
-    return c;
+- (void)setHighlighted:(BOOL)highlighted {
+    [super setHighlighted:highlighted];
+    CGFloat a = highlighted ? 0.55 : 1.0;
+    _iconView.alpha = a;
+    _titleLabel.alpha = a;
+    // 按压反馈（v3.1）：按下图标缩到 0.9（快、硬），松开弹簧回弹
+    // （慢、软）；与选中弹跳共用 _iconView.transform，均以
+    // BeginFromCurrentState 衔接，前后动画不打架。
+    [UIView animateWithDuration:(highlighted ? 0.18 : 0.45) delay:0
+         usingSpringWithDamping:(highlighted ? 0.85 : 0.5)
+          initialSpringVelocity:0
+                        options:UIViewAnimationOptionBeginFromCurrentState
+                     animations:^{
+        _iconView.transform = highlighted ? CGAffineTransformMakeScale(0.9, 0.9)
+                                          : CGAffineTransformIdentity;
+    } completion:nil];
 }
 @end
 
@@ -1291,9 +1345,8 @@ static NSTimeInterval gNavLastRouteAt = 0;
 }
 @end
 
-// 分段控件工厂：N 段占位空标题创建（v4.5 起图标/文字由维护轮
-// 次同步进段内，见 ZPSyncSegmentContent；创建时仍是空段），本
-// 体透明；选中槽底色照虎扑 v62 / DDTabBar 量产口径（浅 黑8%灰 / 深
+// 分段控件工厂：N 段空标题（图标/文字由上层显示按钮画），本体透
+// 明；选中槽底色照虎扑 v62 / DDTabBar 量产口径（浅 黑8%灰 / 深
 // 黑20%，透镜形变与弹簧由系统画）。创建即按上轮槽位落位（冷启首
 // 帧焦点就在正确槽位，不等维护轮次）。target 用 handler 单例（静
 // 态持有、不悬空）；回指原栏 ASSIGN（栏由 gDetachedBar 强引用保
@@ -1303,7 +1356,6 @@ static UISegmentedControl *ZHNavSegForBar(UIView *bar) {
     if (seg) return seg;
     seg = [[ZPGlassSegmentedControl alloc] initWithItems:@[@"", @"", @"", @""]]; // 占位四段，维护轮次按 tab 数增删（v4.2）
     seg.momentary = NO;
-    seg.apportionsSegmentWidthsByContent = NO; // v4.5：段宽恒等宽、由布局节 setWidth 定档，不按段内容自适应
     seg.backgroundColor = [UIColor clearColor];
     seg.selectedSegmentTintColor = [UIColor colorWithDynamicProvider:^UIColor * _Nonnull(UITraitCollection * _Nonnull traits) {
         return traits.userInterfaceStyle == UIUserInterfaceStyleDark
@@ -1385,11 +1437,16 @@ static NSMutableArray *ZHNavButtonsForBar(UIView *bar, NSInteger count) {
     return btns;
 }
 
-// 把一只原栏 item 的数据同步进自建按钮（v4.5 起只剩点击回链
-// 用的 bar+model 与角标/红点；图标/标题改同步进分段控件的段
-// 内，见 ZPSyncSegmentContent）。
+// 把一只原栏 item 的数据同步进自建按钮（图标/头像、标题文/字体/
+// 色、点击回链用的 bar+model）。
 static void ZPSyncNavButton(ZPNavButton *btn, UIView *bar, UIView *item) {
     [btn zpSetBar:bar model:ZHItemModel(item)];
+    BOOL avatar = NO; UIColor *tint = nil;
+    UIImage *img = ZHItemIcon(item, &avatar, &tint);
+    [btn zpSyncIcon:img avatar:avatar srcTint:tint];
+    UILabel *lab = (UILabel *)ZHGetObj(item, @"titleLable");
+    if ([lab isKindOfClass:[UILabel class]])
+        [btn zpSyncTitle:lab.text font:lab.font color:lab.textColor];
     // 红点/角标（v4.2）：原 item 的 redDotLabel（数字）与
     // dotContainerView（纯红点）显隐/文字/底色/字体照抄同步；
     // 数据由模型 badgeText/redDotShown 经 bind KVO 喂给 item。
@@ -1403,106 +1460,34 @@ static void ZPSyncNavButton(ZPNavButton *btn, UIView *bar, UIView *item) {
                     font:badgeVis ? badge.font : nil];
 }
 
-#pragma mark - 分段内容同步（v4.5：图标+标题进段，透镜变色命题）
-
-// 段图规格化：段内只放 28×28pt 的静态图（与原按钮图标框同尺
-// 寸）。源图点尺寸偏离 28×28 或为头像时，经渲染器按
-// aspect-fit 落进 28×28 画布（头像另做圆形裁剪，补回原按钮
-// 用图层圆角的观感）；尺寸已合且非头像时零拷贝、只改
-// renderingMode 复用原图。renderingMode 取舍：普通图标一律
-// AlwaysTemplate——原 item 的 iconImageView 靠 tintColor 两态
-// 上色（按钮时代 ZPSyncNavButton 专门抄 srcTint 即为此），模
-// 板图在段内由分段控件按文字属性色染色，系统透镜对被压内容
-// 的变色也只对模板内容成立；头像是照片、恒 AlwaysOriginal。
-static UIImage *ZPImageForSegment(UIImage *src, BOOL avatar) {
-    if (!src) return nil;
-    CGSize sz = src.size;
-    BOOL fit = fabs(sz.width - 28) > 0.5 || fabs(sz.height - 28) > 0.5;
-    if (!avatar && !fit)
-        return [src imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
-    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
-    fmt.scale = src.scale > 0 ? src.scale : [UIScreen mainScreen].scale;
-    fmt.opaque = NO;
-    UIGraphicsImageRenderer *ren =
-        [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(28, 28) format:fmt];
-    UIImage *out = [ren imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-        (void)ctx;
-        if (avatar)
-            [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(0, 0, 28, 28)] addClip];
-        CGFloat k = MIN(28 / sz.width, 28 / sz.height);
-        CGSize ds = CGSizeMake(sz.width * k, sz.height * k);
-        [src drawInRect:CGRectMake((28 - ds.width) / 2, (28 - ds.height) / 2,
-                                   ds.width, ds.height)];
-    }];
-    [ren release];
-    return [out imageWithRenderingMode:avatar ? UIImageRenderingModeAlwaysOriginal
-                                              : UIImageRenderingModeAlwaysTemplate];
+// 探针状态机（v4.6）：状态存原栏自己的 associated（0未试 /
+// 1构建中 / 2在位 / 3兜底）。语义总纲：玻璃开时每轮 apply 先
+// 试探针——在位则探针接管显示；构建失败置兜底态、本轮回落
+// v4.4 胶囊路径。摘除守卫（ZHNavDetachBar 内）只认兜底态：
+// 未试/构建中/在位时一律不摘原栏（探针模式下原栏是唯一功能
+// 栏，必须留在树内；构建中态还负责压住「放回原栏→出生钩同
+// 步回调摘除」的死循环）。兜底次数只在进入兜底态的边沿计
+// （连续失败轮次不重复计），原因留最近一次供诊断判读。
+enum { ZPProbeNone = 0, ZPProbeBuilding = 1, ZPProbeLive = 2, ZPProbeFailed = 3 };
+static NSInteger ZPProbeState(UIView *bar) {
+    NSNumber *n = objc_getAssociatedObject(bar, &kNavProbeStateKey);
+    return n ? n.integerValue : ZPProbeNone;
 }
-
-// 把一只 item 的图标/标题同步进第 idx 段：标题逐字比对后才
-// setTitle、图按源图指针比对后才 setImage（两态图/主题换图
-// 都是换图对象，指针变才重落段；无变化零写入，不扰动透镜动
-// 画）。源图缓存在栏的 associated 数组里（RETAIN 持有，与段
-// 一一对应；条目为源图对象或 NSNull）。
-static void ZPSyncSegmentContent(UISegmentedControl *seg, UIView *bar,
-                                 NSInteger idx, UIView *item) {
-    UILabel *lab = (UILabel *)ZHGetObj(item, @"titleLable");
-    if ([lab isKindOfClass:[UILabel class]]) {
-        NSString *t = lab.text ?: @"";
-        if (![t isEqualToString:[seg titleForSegmentAtIndex:idx] ?: @""])
-            [seg setTitle:t forSegmentAtIndex:idx];
-    }
-    NSMutableArray *cache = objc_getAssociatedObject(bar, &kNavSegSrcKey);
-    if (!cache) {
-        cache = [[NSMutableArray alloc] init];
-        objc_setAssociatedObject(bar, &kNavSegSrcKey, cache,
-                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        [cache release];
-    }
-    while ((NSInteger)cache.count <= idx) [cache addObject:[NSNull null]];
-    BOOL avatar = NO;
-    UIImage *img = ZHItemIcon(item, &avatar, NULL);
-    id last = cache[idx];
-    UIImage *lastImg = [last isKindOfClass:[UIImage class]] ? (UIImage *)last : nil;
-    if (img != lastImg) {
-        [seg setImage:ZPImageForSegment(img, avatar) forSegmentAtIndex:idx];
-        cache[idx] = img ?: (id)[NSNull null];
-    }
+static void ZPProbeSetState(UIView *bar, NSInteger st) {
+    objc_setAssociatedObject(bar, &kNavProbeStateKey, @(st),
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
-
-// 段文字属性：normal 用未选中 item 的标题字体/色（与 v4.4 按
-// 钮未选态的观感一致），selected 用选中 item 自家的标题色——
-// 两者都是从原栏 item 现抄的知乎两态口径、不是插件自调的
-// 色；拖动途中被透镜压住内容的变色/放大不设任何自有逻辑、
-// 全交系统。字体/两色以指针比对缓存，无变化不重设（重设属
-// 性会让控件重排段内容、扰动透镜）。
-static void ZPApplySegmentTextAttributes(UISegmentedControl *seg, UIView *bar,
-                                         UIFont *font, UIColor *normalColor,
-                                         UIColor *selectedColor) {
-    if (!font && !normalColor) return;
-    NSMutableArray *cache = objc_getAssociatedObject(bar, &kNavSegAttrKey);
-    if (!cache) {
-        cache = [[NSMutableArray alloc] initWithObjects:
-                 [NSNull null], [NSNull null], [NSNull null], nil];
-        objc_setAssociatedObject(bar, &kNavSegAttrKey, cache,
+static void ZPProbeSetFailed(UIView *bar, NSString *reason) {
+    if (ZPProbeState(bar) != ZPProbeFailed) {
+        NSNumber *c = objc_getAssociatedObject(bar, &kNavProbeFailCntKey);
+        objc_setAssociatedObject(bar, &kNavProbeFailCntKey,
+                                 @((c ? c.unsignedLongValue : 0) + 1),
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        [cache release];
     }
-    id f = font ?: (id)[NSNull null];
-    id nc = normalColor ?: (id)[NSNull null];
-    id sc = selectedColor ?: (id)[NSNull null];
-    if (cache[0] == f && cache[1] == nc && cache[2] == sc) return;
-    cache[0] = f; cache[1] = nc; cache[2] = sc;
-    NSMutableDictionary *na = [NSMutableDictionary dictionary];
-    if (font) na[NSFontAttributeName] = font;
-    if (normalColor) na[NSForegroundColorAttributeName] = normalColor;
-    [seg setTitleTextAttributes:na forState:UIControlStateNormal];
-    if (selectedColor) {
-        NSMutableDictionary *sa = [NSMutableDictionary dictionary];
-        if (font) sa[NSFontAttributeName] = font;
-        sa[NSForegroundColorAttributeName] = selectedColor;
-        [seg setTitleTextAttributes:sa forState:UIControlStateSelected];
-    }
+    ZPProbeSetState(bar, ZPProbeFailed);
+    if (reason)
+        objc_setAssociatedObject(bar, &kNavProbeReasonKey, reason,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 // 原栏摘除与保留（v3.3 修 A，用户拍板方向修正：不藏、直接摘）：
@@ -1520,6 +1505,12 @@ static void ZPApplySegmentTextAttributes(UISegmentedControl *seg, UIView *bar,
 static UIView *gDetachedBar = nil; // RETAIN：当前被摘除的原栏（数据源 + 放回用）
 static void ZHNavDetachBar(UIView *bar) {
     if (!bar || !ZHGlassEnabled()) return;
+    // v4.6 探针守卫：探针未判兜底（未试/构建中/在位）时原栏必
+    // 须留在树内——探针模式下它既是数据源也是唯一功能栏，摘
+    // 除只许在探针兜底态发生（回落 v4.4 胶囊路径时由
+    // ZHApplyBar 的兜底分支调用至此）。出生钩/启动清扫的直
+    // 接调用同受此守卫，不会把探针脚下的原栏抽走。
+    if (ZPProbeState(bar) != ZPProbeFailed) return;
     if (gDetachedBar == bar && !bar.superview) return; // 已摘除且就是保留的那只
     UIView *parent = bar.superview;
     if (parent) {
@@ -1545,6 +1536,7 @@ static BOOL ZHNavSlotsIdentified(UIView *bar) {
 // 径），后续知乎事件（setItems/select/主题钩子）仍可把识别补完。
 // 在途标记保证全程只有一条链（各处重复呼叫都被它合并）。
 static BOOL ZHNavIsBuilt(UIView *bar) {
+    if (ZPProbeState(bar) == ZPProbeLive) return YES; // v4.6：探针在位即视为建成（清扫/重试链据此收工）
     UIView *host = objc_getAssociatedObject(bar, &kNavHostKey);
     return host && host.superview && objc_getAssociatedObject(bar, &kNavGlassKey) &&
            gDetachedBar == bar;
@@ -1661,8 +1653,6 @@ static void ZHLayoutGlassNav(UIView *bar) {
         [seg removeSegmentAtIndex:seg.numberOfSegments - 1 animated:NO];
     // 层级（v4）：玻璃面 host index 0 垫底 → 分段控件（触摸+系统
     // 透镜）→ 显示按钮（不拦截触摸）叠最上。已在位不重排。
-    // v4.5：段内已填真图标/标题（透镜的作用对象），按钮只剩角
-    // 标/红点两只小子视图，不再有任何内容层盖住段。
     if (glass.superview != host) [host insertSubview:glass atIndex:0]; // 玻璃面恒垫底
     if (!CGRectEqualToRect(glass.frame, host.bounds)) glass.frame = host.bounds;
     if (glass.hidden) glass.hidden = NO;
@@ -1702,30 +1692,17 @@ static void ZHLayoutGlassNav(UIView *bar) {
         objc_setAssociatedObject(bar, &kNavIdentifiedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
     // 每槽同步：已有 item 视图照旧抄；缺视图的自建离树视图读
-    // （图标/标题/头像/红点角标全走同一抄数据管线）。v4.5 起
-    // 图标/标题另同步进分段控件的段内（按钮只剩角标，见
-    // ZPSyncSegmentContent），并顺路采样段文字属性的字体与两
-    // 态色（未选 item 的标题色 → normal、选中 item 的标题色
-    // → selected，均取本轮第一个命中的）。
+    // （图标/标题/头像/红点角标全走同一抄数据管线）。
     NSInteger sel = -1;
-    UIFont *segFont = nil; UIColor *segNormColor = nil, *segSelColor = nil;
     for (NSInteger i = 0; i < n; i++) {
         UIView *item = ZHNavItemViewForModel(bar, models[i]);
         if (!item) continue;
         ZHNavSyncMadeItem(bar, item);
         ZPSyncNavButton(btns[i], bar, item);
-        ZPSyncSegmentContent(seg, bar, i, item);
-        BOOL itemSel = ZHGetBool(item, @"themeSelected", NO) ||
-                       ZHGetBool(models[i], @"selected", NO);
-        UILabel *lab = (UILabel *)ZHGetObj(item, @"titleLable");
-        if ([lab isKindOfClass:[UILabel class]]) {
-            if (!segFont) segFont = lab.font;
-            if (itemSel) { if (!segSelColor) segSelColor = lab.textColor; }
-            else if (!segNormColor) segNormColor = lab.textColor;
-        }
-        if (sel < 0 && itemSel) sel = i;
+        if (sel < 0 && (ZHGetBool(item, @"themeSelected", NO) ||
+                        ZHGetBool(models[i], @"selected", NO)))
+            sel = i;
     }
-    ZPApplySegmentTextAttributes(seg, bar, segFont, segNormColor, segSelColor);
     // 用户刚路由后 1 秒内优先采信路由记录（虎扑 v28-v30 教训：
     // App 换图/themeSelected 滞后会把选中打回去）；其余时候以
     // themeSelected 为准（程序切页靠既有 select/unselect 钩子触
@@ -1774,6 +1751,331 @@ static void ZHRestoreOriginalBar(UIView *bar) {
     }
 }
 
+#pragma mark - 探针原生栏（v4.6 第 0 期：独立 UITabBar 形态观察）
+
+// 显示层实验，不接管任何功能：玻璃开时以一只独立 UITabBar
+// 替代自建胶囊的显示——探针加在原栏的同一父视图、同一
+// frame、层级紧贴原栏之上，userInteractionEnabled=NO（点击
+// 全部穿透到下层原栏，原栏是唯一功能栏）；controller 的
+// tabBar 属性零写操作（探针只是多加的一只子视图，硬约束见
+// 文件头 v4.6 段）。同步全部复用现行维护轮次（ZHApplyBar），
+// 不新造定时器。构建失败置兜底态、回落 v4.4 胶囊路径。
+static void ZPDiagWalk(UIView *v, NSMutableString *out, int depth); // 前置声明，定义在诊断行节
+
+// 两态帧缓存（identifier → {imgN, imgS, tintN, tintS,
+// avatar}）：已有 item 视图的两态图只能随知乎自己的选中/主
+// 题变化逐轮读到当前帧，跨轮按态存档补齐另一帧；alloc/init
+// 静态持有，字典对键值均 RETAIN（MRC）。
+static NSMutableDictionary *gProbeFrameCache = nil;
+static NSMutableDictionary *ZPProbeFrameCacheEntry(NSInteger ident) {
+    if (!gProbeFrameCache) gProbeFrameCache = [[NSMutableDictionary alloc] init];
+    NSMutableDictionary *e = gProbeFrameCache[@(ident)];
+    if (!e) {
+        e = [NSMutableDictionary dictionary];
+        gProbeFrameCache[@(ident)] = e;
+    }
+    return e;
+}
+
+// 探针图标规格化：24×24pt（模型 appearance.imageSize 24 口
+// 径，不沿用自建按钮的 28）。普通图标钉 AlwaysTemplate（原
+// iconImageView 靠 tint 两态上色、透镜变色只对模板内容成
+// 立，v4.5 口径）；头像 AlwaysOriginal + 圆形裁剪（补回原
+// 图层圆角观感）。尺寸已合且非头像时零拷贝、只改渲染模式。
+static UIImage *ZPProbeNormImage(UIImage *img, BOOL avatar) {
+    if (!img) return nil;
+    UIImageRenderingMode mode = avatar ? UIImageRenderingModeAlwaysOriginal
+                                       : UIImageRenderingModeAlwaysTemplate;
+    if (CGSizeEqualToSize(img.size, CGSizeMake(24, 24)) && !avatar)
+        return [img imageWithRenderingMode:mode];
+    UIGraphicsImageRenderer *renderer =
+        [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(24, 24)];
+    UIImage *out = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        (void)ctx;
+        if (avatar) [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(0, 0, 24, 24)] addClip];
+        CGSize sz = img.size;
+        CGFloat scale = (sz.width > 0 && sz.height > 0)
+            ? MIN(24.0 / sz.width, 24.0 / sz.height) : 1.0;
+        CGSize ds = CGSizeMake(sz.width * scale, sz.height * scale);
+        [img drawInRect:CGRectMake((24 - ds.width) / 2, (24 - ds.height) / 2, ds.width, ds.height)];
+    }];
+    [renderer release];
+    return [out imageWithRenderingMode:mode];
+}
+
+// 自建离树 item 的翻态补帧：临时翻 themeSelected +
+// switchItemTheme 读另一态的图/色，读完按 model.selected 权
+// 威态还原（与 ZHNavSyncMadeItem 同源）。已有 item 视图（知
+// 乎自家在树视图）绝不翻——其主题态归知乎自己管，另一帧靠
+// 跨轮缓存补齐。
+static void ZPProbeFlipCapture(UIView *bar, UIView *item, NSMutableDictionary *fc) {
+    NSMutableArray *made = objc_getAssociatedObject(bar, &kNavMadeItemsKey);
+    if (!made || ![made containsObject:item]) return;
+    BOOL curSel = ZHGetBool(item, @"themeSelected", NO);
+    ZHSetBool(item, @"setThemeSelected:", !curSel);
+    if ([item respondsToSelector:@selector(switchItemTheme)])
+        ((void (*)(id, SEL))objc_msgSend)(item, @selector(switchItemTheme));
+    BOOL av2 = NO; UIColor *t2 = nil;
+    UIImage *img2 = ZHItemIcon(item, &av2, &t2);
+    if (img2) fc[curSel ? @"imgN" : @"imgS"] = img2;
+    if (t2) fc[curSel ? @"tintN" : @"tintS"] = t2;
+    BOOL wantSel = ZHGetBool(ZHItemModel(item), @"selected", NO);
+    if (ZHGetBool(item, @"themeSelected", !wantSel) != wantSel) {
+        ZHSetBool(item, @"setThemeSelected:", wantSel);
+        if ([item respondsToSelector:@selector(switchItemTheme)])
+            ((void (*)(id, SEL))objc_msgSend)(item, @selector(switchItemTheme));
+    }
+}
+
+// 属主控制器类名（诊断判读 ZHInitial / ZHExploreA）：沿
+// nextResponder 链找第一只 UIViewController。
+static NSString *ZPProbeOwnerClassName(UIView *bar) {
+    id r = bar;
+    for (int i = 0; i < 32 && r; i++) {
+        if ([r isKindOfClass:[UIViewController class]])
+            return NSStringFromClass(object_getClass(r));
+        r = [r nextResponder];
+    }
+    return @"-";
+}
+
+// 探针同步主体（状态已置构建中后调用；失败经
+// ZPProbeSetFailed 置兜底态并返回 NO，调用方回落胶囊路径）。
+static BOOL ZPProbeSyncInner(UIView *bar, NSArray *models) {
+    // 原栏须在树内：被兜底胶囊摘除过先按记录放回（此刻状态
+    // 为构建中，出生钩的摘除调用被守卫压住，放回不会被同步
+    // 回调再摘走）；放回顺带把兜底 host 移出窗口。
+    if (gDetachedBar == bar) ZHRestoreOriginalBar(bar);
+    UIView *parent = bar.superview;
+    if (!parent) { ZPProbeSetFailed(bar, @"原栏未入树"); return NO; }
+    NSInteger n = (NSInteger)models.count;
+    BOOL dark = ZHGetBool(bar, @"themeDark", ZPAppIsNight());
+
+    // 逐 model 取数：当前帧入两态缓存、自建视图翻态补帧、
+    // 已有视图跨轮补帧；标题/字体/两态色现抄；角标只认数字型。
+    NSMutableArray *titles = [NSMutableArray array];
+    NSMutableArray *imgNs = [NSMutableArray array];
+    NSMutableArray *imgSs = [NSMutableArray array];
+    NSMutableArray *badges = [NSMutableArray array];
+    UIFont *fontN = nil, *fontS = nil;
+    UIColor *colN = nil, *colS = nil, *tintN = nil, *tintS = nil;
+    NSInteger sel = -1;
+    NSMutableString *sig = [NSMutableString stringWithFormat:@"dark=%d|", dark ? 1 : 0];
+    for (NSInteger i = 0; i < n; i++) {
+        id model = models[i];
+        NSInteger ident = ZHModelIdentifier(model);
+        UIView *item = ZHNavItemViewForModel(bar, model);
+        if (!item) { ZPProbeSetFailed(bar, @"item 视图取不到"); return NO; }
+        ZHNavSyncMadeItem(bar, item);
+        BOOL isSel = ZHGetBool(item, @"themeSelected", NO) ||
+                     ZHGetBool(model, @"selected", NO);
+        if (isSel && sel < 0) sel = i;
+        UILabel *lab = (UILabel *)ZHGetObj(item, @"titleLable");
+        NSString *title = [lab isKindOfClass:[UILabel class]] ? lab.text : nil;
+        if (isSel) { if (!fontS) { fontS = lab.font; colS = lab.textColor; } }
+        else       { if (!fontN) { fontN = lab.font; colN = lab.textColor; } }
+        BOOL avatar = NO; UIColor *tint = nil;
+        UIImage *cur = ZHItemIcon(item, &avatar, &tint);
+        NSMutableDictionary *fc = ZPProbeFrameCacheEntry(ident);
+        if (cur) fc[isSel ? @"imgS" : @"imgN"] = cur;
+        if (tint) fc[isSel ? @"tintS" : @"tintN"] = tint;
+        fc[@"avatar"] = @(avatar);
+        if (!fc[@"imgN"] || !fc[@"imgS"]) ZPProbeFlipCapture(bar, item, fc);
+        BOOL isAvatar = [fc[@"avatar"] boolValue];
+        UIImage *imgN = ZPProbeNormImage(fc[@"imgN"] ?: cur, isAvatar);
+        UIImage *imgS = ZPProbeNormImage(fc[@"imgS"] ?: cur, isAvatar);
+        if (!tintN) tintN = fc[@"tintN"];
+        if (!tintS) tintS = fc[@"tintS"];
+        NSString *badgeText = ZHGetObj(model, @"badgeText");
+        NSString *badge = nil;
+        if ([badgeText isKindOfClass:[NSString class]] && badgeText.length > 0) {
+            // 数字型才走 badgeValue；纯红点（redDotShown）本期不做浮层
+            NSCharacterSet *digits =
+                [NSCharacterSet characterSetWithCharactersInString:@"0123456789+"];
+            if ([badgeText rangeOfCharacterFromSet:[digits invertedSet]].location == NSNotFound)
+                badge = badgeText;
+        }
+        [titles addObject:title ?: @""];
+        [imgNs addObject:imgN ?: [NSNull null]];
+        [imgSs addObject:imgS ?: [NSNull null]];
+        [badges addObject:badge ?: [NSNull null]];
+        [sig appendFormat:@"%ld:%p:%@:%@;", (long)ident, (void *)cur,
+         title ?: @"", badge ?: @""];
+    }
+    if (!tintN) tintN = tintS;
+    if (!tintS) tintS = tintN;
+    if (!colN) colN = colS;
+    if (!colS) colS = colN;
+    if (!fontN) fontN = fontS;
+    if (!fontS) fontS = fontN;
+    [sig appendFormat:@"|%p|%p|%p|%p|%p|%p",
+     (void *)fontN, (void *)colN, (void *)fontS, (void *)colS,
+     (void *)tintN, (void *)tintS];
+
+    // 取/建探针栏：只建一次、associated RETAIN 持有；入树恒
+    // 紧贴原栏之上（外部重排后本轮自愈位次）。
+    UITabBar *probe = objc_getAssociatedObject(bar, &kNavProbeKey);
+    if (!probe) {
+        probe = [[UITabBar alloc] initWithFrame:bar.frame];
+        probe.userInteractionEnabled = NO; // 探针铁律：点击全部穿透到下层原栏（本期不接管功能，审计项）
+        objc_setAssociatedObject(bar, &kNavProbeKey, probe,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [probe release];
+    }
+    if (probe.superview != parent) {
+        [parent insertSubview:probe aboveSubview:bar];
+    } else {
+        NSArray *subs = parent.subviews;
+        NSUInteger bi = [subs indexOfObjectIdenticalTo:bar];
+        NSUInteger pi = [subs indexOfObjectIdenticalTo:probe];
+        if (bi != NSNotFound && pi != NSNotFound && pi != bi + 1)
+            [parent insertSubview:probe aboveSubview:bar];
+    }
+
+    // items / appearance 重建只在签名变化时（模型集、主题、
+    // 当前图、标题、角标、两态字体色任一变）；无变化零重建，
+    // 不扰动透镜。items 数对不上（外部清过）强制重建。
+    NSString *lastSig = objc_getAssociatedObject(bar, &kNavProbeSigKey);
+    if (![sig isEqualToString:lastSig] || probe.items.count != (NSUInteger)n) {
+        NSMutableArray *items = [NSMutableArray array];
+        for (NSInteger i = 0; i < n; i++) {
+            UITabBarItem *ti = [[UITabBarItem alloc] initWithTitle:titles[i]
+                image:([imgNs[i] isKindOfClass:[UIImage class]] ? imgNs[i] : nil)
+                selectedImage:([imgSs[i] isKindOfClass:[UIImage class]] ? imgSs[i] : nil)];
+            ti.badgeValue = [badges[i] isKindOfClass:[NSString class]] ? badges[i] : nil;
+            [items addObject:ti];
+            [ti release];
+        }
+        [probe setItems:items animated:NO];
+        UITabBarAppearance *ap = [[UITabBarAppearance alloc] init];
+        [ap configureWithDefaultBackground];
+        for (UITabBarItemAppearance *ia in @[ap.stackedLayoutAppearance,
+                                             ap.inlineLayoutAppearance,
+                                             ap.compactInlineLayoutAppearance]) {
+            if (fontN && colN)
+                ia.normal.titleTextAttributes =
+                    @{ NSFontAttributeName: fontN, NSForegroundColorAttributeName: colN };
+            if (fontS && colS)
+                ia.selected.titleTextAttributes =
+                    @{ NSFontAttributeName: fontS, NSForegroundColorAttributeName: colS };
+            if (tintN) ia.normal.iconColor = tintN;
+            if (tintS) ia.selected.iconColor = tintS;
+        }
+        probe.standardAppearance = ap;
+        if ([probe respondsToSelector:@selector(setScrollEdgeAppearance:)])
+            probe.scrollEdgeAppearance = ap;
+        [ap release];
+        objc_setAssociatedObject(bar, &kNavProbeSigKey, sig,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+
+    // 每轮同步（便宜、幂等）：frame / hidden / 深浅钉住 /
+    // selectedItem——点下层原栏切页经原链改 model.selected，
+    // 本轮读到即对齐，探针透镜随之移动（核心观察项）。
+    if (!CGRectEqualToRect(probe.frame, bar.frame)) probe.frame = bar.frame;
+    if (probe.hidden != bar.hidden) probe.hidden = bar.hidden;
+    UIUserInterfaceStyle wantStyle = dark ? UIUserInterfaceStyleDark
+                                           : UIUserInterfaceStyleLight;
+    if (probe.overrideUserInterfaceStyle != wantStyle)
+        probe.overrideUserInterfaceStyle = wantStyle;
+    if (sel < 0) {
+        NSNumber *ls = objc_getAssociatedObject(bar, &kNavSelKey);
+        sel = ls ? ls.integerValue : 0;
+    }
+    if (sel < 0 || sel >= n) sel = 0;
+    objc_setAssociatedObject(bar, &kNavSelKey, @(sel),
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (probe.items.count == (NSUInteger)n &&
+        probe.selectedItem != probe.items[sel])
+        probe.selectedItem = probe.items[sel];
+    objc_setAssociatedObject(bar, &kNavModelsKey, models,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (!ZHNavSlotsIdentified(bar))
+        objc_setAssociatedObject(bar, &kNavIdentifiedKey, @YES,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    ZPProbeSetState(bar, ZPProbeLive);
+    return YES;
+}
+
+// 探针同步入口（ZHApplyBar 玻璃开分支每轮先走这里）：类缺
+// 失 / models<2 在构建前判兜底；构建过程整体 @try 包裹，异
+// 常即撤探针残件 + 置兜底，绝不把半成品留在屏上。
+static BOOL ZPProbeSync(UIView *bar) {
+    if (!bar) return NO;
+    if (!NSClassFromString(@"UITabBar")) {
+        ZPProbeSetFailed(bar, @"UITabBar 类缺失");
+        return NO;
+    }
+    NSArray *models = ZHNavModels(bar);
+    if (!models || models.count < 2) {
+        ZPProbeSetFailed(bar, @"models<2（取数未就绪）");
+        return NO;
+    }
+    ZPProbeSetState(bar, ZPProbeBuilding);
+    @try {
+        return ZPProbeSyncInner(bar, models);
+    } @catch (NSException *e) {
+        UITabBar *p = objc_getAssociatedObject(bar, &kNavProbeKey);
+        if (p && p.superview) [p removeFromSuperview];
+        ZPProbeSetFailed(bar, [NSString stringWithFormat:@"构建异常 %@",
+                                e.name ?: @"unknown"]);
+        return NO;
+    }
+}
+
+// 透镜合成扫描：子树类名里找 _UITabBarItemPlatterView /
+// _UILiquidLensView（形态判读的核心数据，静态不可判、真机
+// 诊断一眼见分晓）。
+static void ZPProbeScanLens(UIView *v, BOOL *hasPlatter, BOOL *hasLens, int depth) {
+    if (!v || depth > 8) return;
+    NSString *cn = NSStringFromClass(object_getClass(v));
+    if ([cn isEqualToString:@"_UITabBarItemPlatterView"]) *hasPlatter = YES;
+    if ([cn isEqualToString:@"_UILiquidLensView"]) *hasLens = YES;
+    for (UIView *s in v.subviews) ZPProbeScanLens(s, hasPlatter, hasLens, depth + 1);
+}
+// item 视图帧：子树里类名含 TabBarItem 的视图逐个报 frame
+// （原生栏 item 的内部视图类名以运行时为准，含此子串即列）。
+static void ZPProbeDumpItemViews(UIView *v, NSMutableString *out, int depth) {
+    if (!v || depth > 8) return;
+    NSString *cn = NSStringFromClass(object_getClass(v));
+    if ([cn containsString:@"TabBarItem"]) {
+        NSMutableString *indent = [NSMutableString string];
+        for (int i = 0; i < depth; i++) [indent appendString:@"  "];
+        [out appendFormat:@"%@%@ frame=%@\n", indent, cn, NSStringFromCGRect(v.frame)];
+    }
+    for (UIView *s in v.subviews) ZPProbeDumpItemViews(s, out, depth + 1);
+}
+
+static void ZPAppendProbeDiag(NSMutableString *s, UIView *bar) {
+    [s appendString:@"探针原生栏（v4.6 第0期·独立 UITabBar 形态观察）:\n"];
+    NSInteger st = ZPProbeState(bar);
+    NSString *stName = st == ZPProbeLive ? @"在位" :
+                       st == ZPProbeFailed ? @"兜底（回落自建胶囊）" :
+                       st == ZPProbeBuilding ? @"构建中" : @"未试";
+    NSNumber *fc = objc_getAssociatedObject(bar, &kNavProbeFailCntKey);
+    NSString *reason = objc_getAssociatedObject(bar, &kNavProbeReasonKey);
+    [s appendFormat:@"  状态=%@ 兜底次数=%lu 最近兜底原因=%@\n",
+         stName, fc ? (unsigned long)fc.unsignedLongValue : 0UL, reason ?: @"-"];
+    UITabBar *probe = objc_getAssociatedObject(bar, &kNavProbeKey);
+    if (!probe) { [s appendString:@"  探针栏: 未创建\n"]; return; }
+    [s appendFormat:@"  探针栏 在树=%@ frame=%@ hidden=%d 可交互=%@（应 NO） 属主控制器=%@\n",
+         probe.superview ? @"是" : @"否", NSStringFromCGRect(probe.frame),
+         (int)probe.hidden, probe.userInteractionEnabled ? @"YES" : @"NO",
+         ZPProbeOwnerClassName(bar)];
+    BOOL hasPlatter = NO, hasLens = NO;
+    ZPProbeScanLens(probe, &hasPlatter, &hasLens, 0);
+    [s appendFormat:@"  透镜合成 _UITabBarItemPlatterView=%@ _UILiquidLensView=%@\n",
+         hasPlatter ? @"在" : @"不在", hasLens ? @"在" : @"不在"];
+    NSInteger selIdx = probe.selectedItem ? (NSInteger)[probe.items indexOfObjectIdenticalTo:probe.selectedItem] : -1;
+    [s appendFormat:@"  items=%lu selected下标=%ld selected标题=%@\n",
+         (unsigned long)probe.items.count, (long)selIdx,
+         probe.selectedItem ? (probe.selectedItem.title ?: @"-") : @"-"];
+    [s appendString:@"  item 视图帧（类名含 TabBarItem）:\n"];
+    ZPProbeDumpItemViews(probe, s, 2);
+    [s appendString:@"  探针栏子树:\n"];
+    ZPDiagWalk(probe, s, 1);
+}
+
 static void ZHApplyBar(UIView *bar) {
     ZHRegisterBar(bar);
     // 长按兜底手势只装一次（开关与玻璃盘无关，关着时也要能长按打开）
@@ -1788,11 +2090,30 @@ static void ZHApplyBar(UIView *bar) {
         [lp release];
     }
     if (ZHGlassEnabled()) {
-        ZHNavDetachBar(bar); // 出生即摘补漏（v3.3）：出生钩没赶上的栏，apply 首触先摘再建胶囊
-        ZHLayoutGlassNav(bar);
-        ZHNavKickRetry(bar); // 冷启直达（v3.1）：未建成则续排快重试，建成自动停
+        // v4.6 探针优先：探针在位则它接管显示——自建胶囊
+        // host 不得在场（兜底恢复/首次接管时清场），原栏留
+        // 在树内当功能栏、不摘；探针构建失败（兜底态）才走
+        // v4.4 胶囊路径（摘栏+建胶囊+重试链）。
+        if (ZPProbeSync(bar)) {
+            UIView *host = objc_getAssociatedObject(bar, &kNavHostKey);
+            if (host && host.superview) [host removeFromSuperview];
+        } else {
+            ZHNavDetachBar(bar); // 探针兜底：回落 v4.4（出生即摘补漏口径不变）
+            ZHLayoutGlassNav(bar);
+            ZHNavKickRetry(bar); // 冷启直达（v3.1）：未建成则续排快重试，建成自动停
+        }
     }
-    else ZHRestoreOriginalBar(bar);
+    else {
+        // 玻璃关：探针先撤、状态清零（重开时干净重建），再走
+        // v4.4 原样还原（探针模式下原栏本就在树内，restore
+        // 只在兜底摘除过时才有放回动作）。
+        UITabBar *probe = objc_getAssociatedObject(bar, &kNavProbeKey);
+        if (probe && probe.superview) [probe removeFromSuperview];
+        ZPProbeSetState(bar, ZPProbeNone);
+        objc_setAssociatedObject(bar, &kNavProbeSigKey, nil,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        ZHRestoreOriginalBar(bar);
+    }
 }
 
 static void ZHRequestApply(UIView *bar) {
@@ -2011,32 +2332,6 @@ static void ZPAppendNavDiag(NSMutableString *s, UIView *bar) {
          seg ? (long)seg.numberOfSegments : -1L,
          (seg && seg.userInteractionEnabled) ? @"YES" : @"NO",
          (long)gNavLastRouted];
-    // 段内容实况（v4.5）：每段的图（有无/点尺寸/renderingMode：
-    // 0=Automatic 1=AlwaysOriginal 2=AlwaysTemplate）与标题，
-    // 供真机判读内容是否真进了段里、图标是否按模板口径落位；
-    // 按钮瘦身审计：图标/标题子视图数应恒为 0/0（只剩角标）。
-    if (seg) {
-        for (NSInteger i = 0; i < (NSInteger)seg.numberOfSegments; i++) {
-            UIImage *img = [seg imageForSegmentAtIndex:i];
-            [s appendFormat:@"  段%ld 内容 图=%@ 尺寸=%@ renderingMode=%ld 标题=%@\n",
-                 (long)i, img ? @"有" : @"无",
-                 img ? NSStringFromCGSize(img.size) : @"-",
-                 img ? (long)img.renderingMode : -1L,
-                 [seg titleForSegmentAtIndex:i] ?: @"-"];
-        }
-    }
-    {
-        NSInteger maxIcon = 0, maxTitle = 0;
-        for (id b in btns) {
-            ZPNavButton *btn = (ZPNavButton *)b;
-            NSInteger ic = [btn zpIconSubviewCount];
-            NSInteger tc = [btn zpTitleSubviewCount];
-            if (ic > maxIcon) maxIcon = ic;
-            if (tc > maxTitle) maxTitle = tc;
-        }
-        [s appendFormat:@"  按钮瘦身审计 图标子视图(最大)=%ld 标题子视图(最大)=%ld（v4.5 应为 0/0）\n",
-             (long)maxIcon, (long)maxTitle];
-    }
     NSNumber *sel = objc_getAssociatedObject(bar, &kNavSelKey);
     NSMutableArray *idents = [NSMutableArray array];
     for (id m in models) [idents addObject:@(ZHModelIdentifier(m))];
@@ -2116,6 +2411,7 @@ static NSString *ZPBuildDiagnostics(void) {
          UIAccessibilityDarkerSystemColorsEnabled() ? @"YES" : @"NO",
          UIAccessibilityIsInvertColorsEnabled() ? @"YES" : @"NO"];
     ZPAppendNavDiag(s, bar);
+    ZPAppendProbeDiag(s, bar);
     ZPAppendBannerDiag(s);
 
     return s;
@@ -2352,6 +2648,10 @@ static void ZH_Bar_setHidden(UIView *self, SEL _cmd, BOOL hidden) {
     if (ZHGlassEnabled()) {
         UIView *host = objc_getAssociatedObject(self, &kNavHostKey);
         if (host && host.hidden != hidden) host.hidden = hidden; // 同轮对齐，不等下一拍
+        // v4.6：探针原生栏同轮对齐（二级页原栏藏、探针必须同
+        // 藏，绝不能浮在二级页上）；布局节每轮再以原栏实值对账。
+        UITabBar *probe = objc_getAssociatedObject(self, &kNavProbeKey);
+        if (probe && probe.hidden != hidden) probe.hidden = hidden;
         ZHRequestApply(self); // 补一轮维护对账（幂等）
     }
 }
