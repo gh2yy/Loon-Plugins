@@ -1,12 +1,31 @@
-// HPSelfDraw-v0.6.m — 换栏实验：以系统原生 UITabBar 替换虎扑自建栏（v125 戳版专用）
+// HPSelfDraw-v0.7.m — 换栏实验 v0.7：保险丝去形态判据 + 启动提前藏原栏（v125 戳版专用）
 // 目标：虎扑 8.1.9 v125 包（SDK 戳 26.0、v41 基线、无任何玻璃插件）。
-// 侦察定案（native-form/RECON2-SWAP.md，候选 A，用户已批准）：
+// 本版 = v0.6 全量逻辑 + 以下四处增量（真机录屏 + v0.6 日志双实证驱动，其余一字不动）：
+//   A) 保险丝删除「形态」判据：v0.6 真机证明 stock 栏 frame 恒为全宽贴边、
+//      胶囊却照样悬浮——frame 不是形态判据，v0.6 的保险丝据此误杀了成功的
+//      换装。v0.7 保险丝只看数据：所填 item 缺标题/图、或 stock 栏 items 为
+//      空，才装回自建栏；frame/经典形态只记进 FUSE check 行（formInfo=），
+//      绝不参与判定。
+//   B) 启动提前藏原栏：自建栏第一次 layoutSubviews 时（换装完成前）即置
+//      hidden=YES，用户不再看到「先原栏、后胶囊」的启动变形；容器轮询侧
+//      再兜底一次。所有放弃/回滚路径（SWAP ABORTED / FUSE RESTORED /
+//      KVC 失败 / 容器未找到）都把自建栏 hidden 写回 NO 并记日志。
+//      hidden 只写自建栏，绝不写 stock 栏。
+//   C) STOCK TREE 几何实录：换装后 20s 内每 0.5s 采一次 stock 栏 frame 与
+//      直接子视图（类名+frame）+ 是否存在药丸状子视图，变化才记日志；
+//      同一轮询发现现任 tabBar 已不是我们的 stock 栏 → 记
+//      REVERTED-BY-OTHER 并全停（只观测、绝不抢回）。
+//   D) 观测全程化：三件套 / setTabbrHidden: 钩子与 SEL 轮询全会话运行；
+//      保险丝回滚后转入只读观测相（只轮询 SEL），不再整链停机——「停机」
+//      只停一切写操作（不再换装/回滚），读观测按 D 条全程保留。
+// v0.6 的侦察定案（native-form/RECON2-SWAP.md，候选 A，用户已批准）：
 //   虎扑在 createTabBar 里以 KVC（setValue:forKeyPath:@"tabBar"）把自建栏
 //   HPUI.HPUITabBar 装成容器 HPContainerTabBarViewController 的正式 tabBar；
 //   items 是 UIKit 按 viewControllers 自动生成的空壳、虎扑从不写 tabBarItem；
 //   选中真相源是容器 selectedIndex，容器无 setSelectedIndex:/didSelectItem 覆盖。
 //   戳版已激活系统玻璃选中药丸，但自建栏的子类出身+自绘按钮使栏本体拿不到
-//   iOS 26 悬浮形态。v0.5 已证伪「复位栏外观即可悬浮」。
+//   iOS 26 悬浮形态。v0.5 已证伪「复位栏外观即可悬浮」；v0.6 已真机证明
+//   换装 stock 栏可得真悬浮胶囊 + 真液态透镜（可拖、带形变）。
 // 本版做的事（且只做这些）：
 //   1) 轮询定位容器实例；待其 tabBar 已是自建栏、且按钮数据（标题/两态图）
 //      全部到位后，用同一条 KVC 通道把一条新建的 stock UITabBar 换装为
@@ -14,12 +33,12 @@
 //   2) 按自建按钮的顺序把 title / normalImage / hightlightImage 填进各子 VC 的
 //      tabBarItem（图统一缩到 28x28pt、钉 AlwaysOriginal，颜色由图本身携带）。
 //   3) 保险丝：换装 +2s 时检查——所填 item 必须个个有标题有图、stock 栏的
-//      items 必须非空、且 stock 栏 frame 不得仍是贴边全宽的经典形态；
-//      任一不满足即以 KVC 把自建栏装回并停机，实验失败不留残骸。
+//      items 必须非空；任一不满足即以 KVC 把自建栏装回，实验失败不留残骸。
+//      （v0.7 起不再查 frame 形态，理由见上 A 条。）
 //   4) 只读观测（只记日志、绝不干预）：容器 hp_tabbar:* 三件套的真实签名与
 //      调用、二楼动画对自建栏的 setTabbrHidden: 调用、容器 selectedIndex 变化、
-//      深浅样式翻转后按按钮数据重填 item（记图片指针是否变化）。
-// 其余一律不做：不复位栏外观（v0.5 的变量已出局）、不写任何 App 视图的
+//      深浅样式翻转后按按钮数据重填 item（记图片指针是否变化）、STOCK TREE。
+// 其余一律不做：不复位栏外观（v0.5 的变量已出局）、不写 stock 栏的
 //   frame/hidden、不带场景桥接（v125 基线不需要）、不镜像二楼隐藏信号。
 // 纯运行时 swizzle（method_setImplementation，沿 v0.1 的 HSDSwap 风格），
 //   无 substrate 依赖。本文件按 MRC 编写。
@@ -39,7 +58,7 @@ static BOOL gWritePending = NO;
 static NSString *HSDocPath(void) {
     NSArray *dirs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
     NSString *base = dirs.count ? dirs[0] : NSTemporaryDirectory();
-    return [base stringByAppendingPathComponent:@"HPSelfDraw-v0.6-log.txt"];
+    return [base stringByAppendingPathComponent:@"HPSelfDraw-v0.7-log.txt"];
 }
 
 static void HSDWriteFileNow(void) {
@@ -420,8 +439,8 @@ static void HSDInstallTrio(void) {
 static UITabBarController *gContainer = nil; // 找到后 retain（根 VC，进程级寿命；刻意持有以便全程观测）
 static UITabBar *gCustomBar = nil;           // 换装时 retain 保活：虎扑内部的数据源 + 保险丝回滚件（刻意持有）
 static UITabBar *gStockBar = nil;            // assign：装上后所有权归控制器；只在它仍是现任 tabBar 时才解引用
-static int gPhase = 0;                       // 0 找容器 / 1 待换装 / 2 已换装观测 / 3 已回滚停机 / 5 放弃换装仅观测
-static BOOL gStopped = NO;                   // tick 链停机标志（保险丝回滚后置位，绝不二次换装）
+static int gPhase = 0;                       // 0 找容器 / 1 待换装 / 2 已换装观测 / 3 全停（仅 REVERTED-BY-OTHER 与容器未找到） / 4 只读观测（回滚或换装失败后：只轮询 SEL，绝不再写） / 5 放弃换装仅观测
+static BOOL gStopped = NO;                   // tick 链全停标志（仅 REVERTED-BY-OTHER、容器未找到两条路径置位）
 static BOOL gTickStarted = NO;
 static NSInteger gLastSel = -1;
 static double gSwapElapsed = -1;             // 换装时刻（相对启动秒）
@@ -432,8 +451,14 @@ static NSInteger gLastStyle = -1;            // 最近一次见到的 UIUserInte
 static double gLastTraitCheck = 0;
 static CGRect gLastStockFrame;
 static BOOL gStockFrameInit = NO;
-static BOOL gStockReplacedLogged = NO;
 static int gWaitLogCounter = 0;
+// v0.7 新增状态
+static BOOL gSwapCompleted = NO;             // 换装成功后置位：提前藏栏钩子据此收手
+static BOOL gHideAttempted = NO;             // 自建栏首次 layoutSubviews 已处理过（钩子一次性）
+static UITabBar *gHiddenBar = nil;           // assign：被我们置 hidden=YES 的自建栏（回滚/放弃时据此写回 NO）
+static BOOL gRevertedLogged = NO;            // REVERTED-BY-OTHER 只记一次
+static double gLastTreeCheck = 0;            // STOCK TREE 上次采样时刻
+static NSString *gLastTreeDesc = nil;        // STOCK TREE 上次快照（变化才记日志）；进程级持有，刻意不释放
 
 #pragma mark - 只读观测 2：二楼动画对自建栏的 setTabbrHidden:
 // RECON2 定案：二楼转场动画器经 msgSend 对自建栏调此方法藏栏（二级页之外的
@@ -481,6 +506,91 @@ static void HSDInstallTabbr(void) {
         HSDLog(@"TABBR skip: unsupported signature (argc=%u argClass=%d)", argc, acls);
     }
     if (at) free(at);
+}
+
+#pragma mark - v0.7 提前藏原栏（自建栏首次 layoutSubviews 即藏；回滚/放弃一律写回）
+// 动机（v0.6 真机录屏实证）：换装要等按钮数据到位（约 +0.9s），这之前自建栏
+// 已经上屏，用户先看到原栏、再眼看着它变成胶囊。本版在自建栏第一次
+// layoutSubviews 时（必然早于换装）先把它 hidden=YES 藏掉，换装落地前
+// 底栏位置是空的——没有原栏闪现，就没有「变形」观感。
+// 纪律：hidden 只写自建栏这一个对象，绝不写 stock 栏；所有放弃/回滚路径
+// 都经 HSDUnhideCustomBar 写回 NO 并记日志，绝不让用户落得个没底栏。
+
+static IMP gOrigBarLayout = NULL;
+static BOOL gBarLayoutInstalled = NO;
+
+static void HSD_BarLayoutSubviews(id self, SEL _cmd) {
+    if (gOrigBarLayout) ((void (*)(id, SEL))gOrigBarLayout)(self, _cmd);
+    if (!gHideAttempted) {
+        gHideAttempted = YES; // 一次性：只处理第一次布局
+        if (!gSwapCompleted && [self isKindOfClass:[UITabBar class]]) {
+            ((UITabBar *)self).hidden = YES;
+            gHiddenBar = (UITabBar *)self;
+            HSDLog(@"HIDE customBar early bar=%p (first layoutSubviews, swap not yet done)", (void *)self);
+        }
+    }
+}
+
+static void HSDInstallBarLayoutHide(void) {
+    if (gBarLayoutInstalled) return;
+    if (!gSwiftBarCls) return;
+    gBarLayoutInstalled = YES;
+    SEL sel = @selector(layoutSubviews);
+    // 只钩自建栏自有方法表里的 layoutSubviews（v0.1/v0.5 已验证其确在自有表内，
+    // 签名 v16@0:8、argc=2）；不在自有表就跳过，绝不误动 UIView 的实现。
+    if (!HSDDirectMethod(gSwiftBarCls, sel)) {
+        HSDLog(@"HIDE hook skipped: layoutSubviews not in HPUITabBar's own method list");
+        return;
+    }
+    gOrigBarLayout = HSDSwap(gSwiftBarCls, sel, (IMP)HSD_BarLayoutSubviews, 2, "bar-layout-hide");
+}
+
+// 把被我们藏起来的自建栏写回可见。bar 优先用调用方给的确切对象；
+// 传 nil 时回退到 gHiddenBar（容器未找到等没有容器引用的路径）。
+static void HSDUnhideCustomBar(UITabBar *bar, const char *why) {
+    UITabBar *target = bar ? bar : gHiddenBar;
+    if (!target) return;
+    BOOL was = target.hidden;
+    target.hidden = NO;
+    HSDLog(@"UNHIDE customBar bar=%p was=%d why=%s", (void *)target, was ? 1 : 0, why);
+    if (target == gHiddenBar) gHiddenBar = nil;
+}
+
+#pragma mark - v0.7 STOCK TREE（stock 栏几何实录：frame + 直接子视图 + 药丸探测）
+// v0.6 只记了 stock 栏自身的 frame——而 frame 恒全宽，胶囊的几何真相在
+// 子视图里。本版换装后 20s 内每 0.5s 采一次快照（frame + 每个直接子视图的
+// 类名与 frame + 是否存在药丸状子视图），快照变化才记一行 STOCK TREE。
+
+static NSString *HSDTreeSnapshot(void) {
+    NSMutableString *s = [NSMutableString string];
+    [s appendFormat:@"frame=%@", HSDFrameDesc(gStockBar.frame)];
+    BOOL platter = NO;
+    for (UIView *sub in gStockBar.subviews) {
+        NSString *cls = NSStringFromClass([sub class]);
+        [s appendFormat:@" | %@ %@", cls, HSDFrameDesc(sub.frame)];
+        if ([cls containsString:@"Platter"]) platter = YES;
+        // 药丸状：宽度明显内缩（比栏窄 40pt 以上）、高度不超过栏高、且不贴顶——
+        // 即一条横向居中/内缩的胶囊形子视图（类名不含 Platter 时的兜底判据）。
+        if (!platter && sub.frame.size.width > 0 &&
+            sub.frame.size.width <= gStockBar.frame.size.width - 40.0 &&
+            sub.frame.size.height <= gStockBar.frame.size.height &&
+            sub.frame.origin.y > gStockBar.bounds.origin.y + 1.0) platter = YES;
+    }
+    [s appendFormat:@" | platter=%d", platter ? 1 : 0];
+    return s;
+}
+
+static void HSDPollTree(double now) {
+    if (!gStockBar || !gContainer) return;
+    if ((now - gSwapElapsed) > 20.0) return;          // 只采换装后 20s
+    if ((now - gLastTreeCheck) < 0.5) return;          // 0.5s 节奏
+    gLastTreeCheck = now;
+    NSString *snap = HSDTreeSnapshot();
+    if (!gLastTreeDesc || ![snap isEqualToString:gLastTreeDesc]) {
+        HSDLog(@"STOCK TREE %@", snap);
+        [gLastTreeDesc release];
+        gLastTreeDesc = [snap retain]; // 进程级快照，刻意持有不释放
+    }
 }
 
 #pragma mark - 容器定位（从窗口根 VC 递归找）
@@ -597,11 +707,13 @@ static BOOL HSDDoSwap(void) {
         HSDLog(@"SWAP FAILED currentTabBar=%p class=%@ (stock was %p)",
                (void *)gContainer.tabBar, NSStringFromClass([gContainer.tabBar class]), (void *)stock);
         [stock release];
+        HSDUnhideCustomBar(custom, "swap KVC failed"); // 自建栏仍是现任栏：把提前藏写回去
         [gCustomBar release]; gCustomBar = nil;
         return NO;
     }
     gStockBar = stock;   // assign：所有权已随 KVC 赋值转给控制器
     [stock release];     // 释放我方 alloc 引用，控制器持有
+    gSwapCompleted = YES;
     HSDLog(@"SWAP done stockBar=%p customBar=%p", (void *)stock, (void *)custom);
     gSwapElapsed = HSDElapsed();
     gLastSel = gContainer.selectedIndex;
@@ -612,7 +724,10 @@ static BOOL HSDDoSwap(void) {
     return YES;
 }
 
-#pragma mark - 保险丝（换装 +2s 检查一次；失败即装回自建栏并停机）
+#pragma mark - 保险丝（换装 +2s 检查一次；数据不过关即装回自建栏并转只读观测）
+// v0.7 口径：只查数据——所填 item 个个有标题有图、且 stock 栏 items 非空。
+// frame/经典形态只作 formInfo 记进日志，绝不参与判定（v0.6 真机已证伪：
+// frame 恒全宽与胶囊悬浮并存，frame 不是形态判据）。
 
 static void HSDRunFuse(void) {
     gFuseDone = YES;
@@ -637,19 +752,18 @@ static void HSDRunFuse(void) {
     CGRect f = gStockBar.frame;
     CGSize scr = [UIScreen mainScreen].bounds.size;
     BOOL classic = (f.size.width >= scr.width - 1.0) && (CGRectGetMaxY(f) >= scr.height - 1.0);
-    HSDLog(@"FUSE check fillOK=%d classic=%d stockItems=%lu frame=%@ screen=%.0fx%.0f",
-           fillOK ? 1 : 0, classic ? 1 : 0, (unsigned long)stockItems, HSDFrameDesc(f), scr.width, scr.height);
-    if (!fillOK || classic) {
-        NSString *reason = (!fillOK && classic) ? @"fill+form" : (!fillOK ? @"fill" : @"form");
+    HSDLog(@"FUSE check fillOK=%d stockItems=%lu formInfo=frame:%@ classic:%d screen:%.0fx%.0f",
+           fillOK ? 1 : 0, (unsigned long)stockItems, HSDFrameDesc(f), classic ? 1 : 0, scr.width, scr.height);
+    if (!fillOK) {
         BOOL restored = NO;
         @try {
             [gContainer setValue:gCustomBar forKey:@"tabBar"];
             restored = (gContainer.tabBar == gCustomBar);
         } @catch (NSException *e) { HSDLog(@"FUSE restore exception: %@", e); }
-        HSDLog(@"FUSE RESTORED reason=%@ frame=%@ restored=%d", reason, HSDFrameDesc(f), restored ? 1 : 0);
+        HSDLog(@"FUSE RESTORED reason=fill frame=%@ restored=%d", HSDFrameDesc(f), restored ? 1 : 0);
+        HSDUnhideCustomBar(gCustomBar, "fuse restored"); // 自建栏重新上岗：把提前藏写回去
         gStockBar = nil;
-        gPhase = 3;
-        gStopped = YES; // 停机：不再轮询、不再换装，绝不形成 装回→再换 的循环
+        gPhase = 4; // 转只读观测：SEL 轮询全程保留（v0.7 D 条），但绝不再换装/回滚——不形成 装回→再换 的循环
     } else {
         HSDLog(@"FUSE OK frame=%@", HSDFrameDesc(f));
     }
@@ -678,6 +792,7 @@ static void HSDTickBody(void) {
             gPhase = 1;
         } else if (now > 20.0) {
             HSDLog(@"CONTAINER not found in 20s; swap disabled (class-level hooks still observe)");
+            HSDUnhideCustomBar(nil, "container not found"); // 钩子可能已把自建栏藏了：实验放弃，必须写回
             gPhase = 3;
             gStopped = YES;
         }
@@ -689,6 +804,14 @@ static void HSDTickBody(void) {
         UITabBar *cur = gContainer.tabBar;
         NSArray *vcs = gContainer.viewControllers;
         BOOL isCustom = (cur && gSwiftBarCls && [cur isKindOfClass:gSwiftBarCls]);
+        // v0.7 兜底藏栏：万一 layoutSubviews 钩子没赶上（或没装上），容器侧
+        // 第一次见到自建栏时补藏一次，保证原栏不上屏。
+        if (isCustom && !gHideAttempted) {
+            gHideAttempted = YES;
+            cur.hidden = YES;
+            gHiddenBar = cur;
+            HSDLog(@"HIDE customBar early bar=%p (via container poll fallback)", (void *)cur);
+        }
         NSArray *btns = isCustom ? HSDSortedButtons(cur) : nil;
         NSUInteger need = vcs.count;
         NSMutableString *mask = [NSMutableString string];
@@ -698,8 +821,7 @@ static void HSDTickBody(void) {
             if (HSDDoSwap()) {
                 gPhase = 2;
             } else {
-                gPhase = 3;
-                gStopped = YES; // 换装动作本身失败：不重试、不循环
+                gPhase = 4; // 换装动作本身失败：已在 HSDDoSwap 内写回 hidden；转只读观测，不重试、不循环
             }
             return;
         }
@@ -712,6 +834,7 @@ static void HSDTickBody(void) {
             HSDLog(@"SWAP ABORTED preconditions unmet after 35s: tabBarClass=%@ vcs=%lu btns=%lu readyMask=%@",
                    cur ? NSStringFromClass([cur class]) : @"(nil)",
                    (unsigned long)need, (unsigned long)btns.count, mask);
+            HSDUnhideCustomBar(isCustom ? cur : nil, "swap aborted"); // 放弃换装：自建栏继续当班，写回可见
             gPhase = 5; // 放弃换装，仅保留 SEL 轮询与类级观测钩子
         }
         return;
@@ -721,16 +844,18 @@ static void HSDTickBody(void) {
         HSDPollSel();
         if (gStockBar) {
             if (gContainer.tabBar != gStockBar) {
-                if (!gStockReplacedLogged) {
-                    gStockReplacedLogged = YES;
-                    HSDLog(@"STOCK replaced currentTabBar=%p class=%@",
-                           (void *)gContainer.tabBar, NSStringFromClass([gContainer.tabBar class]));
-                    if (!gFuseDone) {
-                        gFuseDone = YES;
-                        HSDLog(@"FUSE SKIP: stock bar replaced before fuse check");
-                    }
+                // 现任 tabBar 已不是我们的 stock 栏（虎扑自己换回/换走了）：
+                // 只记一次、全停，绝不抢回（v0.7 C 条）。保险丝的装回走的是
+                // HSDRunFuse 内部路径、不会进到这里，所以这里只会是外部改动。
+                if (!gRevertedLogged) {
+                    gRevertedLogged = YES;
+                    HSDLog(@"REVERTED-BY-OTHER newClass=%@ current=%p",
+                           NSStringFromClass([gContainer.tabBar class]), (void *)gContainer.tabBar);
+                    if (!gFuseDone) gFuseDone = YES; // 不再跑保险丝
                 }
-                gStockBar = nil; // 对方已换回/换走：不再解引用旧指针
+                gStockBar = nil;
+                gPhase = 3;
+                gStopped = YES;
             } else {
                 CGRect f = gStockBar.frame;
                 if (!gStockFrameInit || !CGRectEqualToRect(f, gLastStockFrame)) {
@@ -741,6 +866,7 @@ static void HSDTickBody(void) {
                            (unsigned long)gStockBar.items.count,
                            gStockBar.superview ? NSStringFromClass([gStockBar.superview class]) : @"(nil)");
                 }
+                HSDPollTree(now); // v0.7：子视图几何实录（0.5s/20s 窗，变化才记）
                 // 深浅翻转重填：换装后 60s 内、每约 1s 查一次容器 trait。
                 double sinceSwap = now - gSwapElapsed;
                 if (sinceSwap < 60.0 && (now - gLastTraitCheck) >= 1.0) {
@@ -757,6 +883,13 @@ static void HSDTickBody(void) {
                 if (!gFuseDone && sinceSwap >= 2.0) HSDRunFuse();
             }
         }
+        return;
+    }
+
+    if (gPhase == 4) {
+        // 只读观测相（保险丝回滚 / 换装失败后）：只轮询 SEL，全程运行；
+        // 一切写操作已停，绝不再换装或回滚。
+        HSDPollSel();
         return;
     }
 
@@ -790,13 +923,14 @@ static void HSDInstall(void) {
     if (!gLog) {
         gLog = [[NSMutableString alloc] init];
         gStart = [[NSDate alloc] init];
-        HSDLog(@"HPSelfDraw-v0.6 swap-experiment install start");
+        HSDLog(@"HPSelfDraw-v0.7 swap-experiment install start");
     }
     if (!gSwiftBarCls) gSwiftBarCls = HPFindClass(@"_TtC4HPUI10HPUITabBar", @"HPUITabBar", @[@"Button", @"Config"]);
     if (!gSwiftBtnCls) gSwiftBtnCls = HPFindClass(@"_TtC4HPUI16HPUITabBarButton", @"HPUITabBarButton", @[]);
     if (!gContainerCls) gContainerCls = HPFindClass(@"HPContainerTabBarViewController", @"HPContainerTabBarViewController", @[]);
     if (gContainerCls) HSDInstallTrio();
     if (gSwiftBarCls) HSDInstallTabbr();
+    if (gSwiftBarCls) HSDInstallBarLayoutHide();
 
     // 回前台时重挂导出按钮（key window 可能已换）
     static BOOL obsAdded = NO;
@@ -809,9 +943,9 @@ static void HSDInstall(void) {
 
     if (!gInstalled && gSwiftBarCls && gContainerCls) {
         gInstalled = YES;
-        HSDLog(@"install done: barCls=%@ containerCls=%@ trioEntries=%d tabbrOrig=%p",
+        HSDLog(@"install done: barCls=%@ containerCls=%@ trioEntries=%d tabbrOrig=%p barLayoutOrig=%p",
                NSStringFromClass(gSwiftBarCls), NSStringFromClass(gContainerCls),
-               gTrioCount, (void *)gOrigTabbr);
+               gTrioCount, (void *)gOrigTabbr, (void *)gOrigBarLayout);
     }
 }
 
