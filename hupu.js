@@ -2,6 +2,7 @@
 // 原作者：gh2yy
 // 修改日期：2026-12-25
 // 修改日志：
+// - 2026-12-25 Muse：回退点赞版本修复（用户要求，脚本升 ?v=14）：删请求阶段 recommend（点赞）接口的版本号改写分支（网址 /3/8.1.9/ 与 UA prokanqiu/8.1.9 改写为 8.2.81）。包内版本号已改回 8.1.9、伪装路线关闭，改写不再需要，recommend 请求恢复原样放行。深聊隐藏等其余分支不动。
 // - 2026-12-25 Muse：getBottomNav 分支新增删 deeptalk（深聊）tab（开关 hide_deeptalk_tab 默认开，脚本升 ?v=13）。起因：改包 v129 把版本号伪装成 8.2.81 后，服务端底栏清单多下发一项深聊，而 8.1.9 包里没有深聊功能代码、点开空白，用户拍板藏掉。判据 code=deeptalk 或 link 含 deepTalk；与原 post/score 删除共用同一过滤与 navVersion 顺延。离线已用抓包 620 真实响应验过（删后剩 home/bbs/more 三项）、关开关与无深聊条目两种情况均为原样放行，待真机冷启动确认。
 // - 2026-10-30 Muse：脚本按 URL 分发处理各接口。getBottomNav：底部清单 5 项删 post 与 score，navVersion 顺延标记防按版本跳过；第 3 位动作键逻辑写死在 App 代码内，插件层试过 type/order/顺序均无效，已由改包修复，须配合改包版使用。init：clientLevelOneNavV2 删 en 为 hotRank 的热榜项。帖子详情页是随包下发的离线 H5（frontendofflinepkg 的 bbs-detailapp-opg 包），脚本改写该接口的升级清单，把详情包的下载地址与 md5 换成本仓库的改色包（深色变量改 OLED 黑）；另有一段 bbs-m-web 主题 CSS 改写，作用于 m.hupu.com 网页版（详情页不走它）。basketballapi/news/v3/tab（tagCode=nba）：入口清单删「战术百科」与「2K手游」，保留赛程、数据、主队。
 // - 2026-11-21 Muse：新增 getRecommendList 游戏推广卡过滤（服务器文案特征法，原独立插件 hupu-gamecard 合并进来，命中弹通知报标题）。
@@ -16,31 +17,6 @@
 
     // 请求阶段（无 $response）：广告接口不发网络请求，直接本地回无填充，省掉开屏等待
     if (typeof $response === 'undefined') {
-      // 点赞版本修复（2026-12-25）：服务器对 8.1.9 的 recommend（点赞）接口回 code 500「应用版本过旧」，
-      // 只对这一个接口把网址与 UA 里的版本号改成 8.2.81 再发出；签名只签请求体、不覆盖网址与 UA。开关 like_version_fix 默认开。
-      if (url.indexOf('/bbsintapi/recommend/v1/recommend') !== -1) {
-        var likeFixOn = true;
-        if (typeof $argument !== 'undefined' && $argument !== null) {
-          if (Array.isArray($argument)) likeFixOn = ($argument[0] !== false && $argument[0] !== 'false');
-          else if (typeof $argument === 'object') likeFixOn = ($argument.like_version_fix !== false && $argument.like_version_fix !== 'false');
-          else likeFixOn = ($argument !== false && $argument !== 'false');
-        }
-        if (likeFixOn) {
-          var newUrl = url.replace(/\/[^\/]+(\/bbsintapi\/recommend\/)/, '/8.2.81$1');
-          var hdrs = ($request && $request.headers) || {};
-          var newHeaders = {};
-          Object.keys(hdrs).forEach(function (k) {
-            var v = hdrs[k];
-            if (typeof v === 'string' && v.indexOf('prokanqiu/') !== -1) v = v.replace(/prokanqiu\/[\d.]+/, 'prokanqiu/8.2.81');
-            newHeaders[k] = v;
-          });
-          console.log('[hupu] 点赞版本修复: ' + url + ' -> ' + newUrl);
-          $done({ url: newUrl, headers: newHeaders });
-        } else {
-          $done({});
-        }
-        return;
-      }
       if (url.indexOf('interfaceAd/getOther') !== -1) {
         $done({ response: { status: 200, headers: { 'Content-Type': 'application/json' }, body: '{"ad_code":-41,"show_type":0,"ads":[]}' } });
       } else {
