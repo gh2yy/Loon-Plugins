@@ -1,8 +1,7 @@
 // 虎扑 - 去开屏与信息流广告、去首页热榜频道、详情页离线包换黑包、去首页游戏推广卡（底部栏不动：位置写死的发布键，插件层无解）
-// 原作者：gh2yy & 树先生（ishowshu，部分规则）
-// 修改日期：2026-12-24
+// 原作者：gh2yy
+// 修改日期：2026-11-27
 // 修改日志：
-// - 2026-12-24 Muse：游戏卡过滤成功不再弹通知，只记日志；疑似漏检仍弹。
 // - 2026-10-30 Muse：脚本按 URL 分发处理各接口。getBottomNav：底部清单 5 项删 post 与 score，navVersion 顺延标记防按版本跳过；第 3 位动作键逻辑写死在 App 代码内，插件层试过 type/order/顺序均无效，已由改包修复，须配合改包版使用。init：clientLevelOneNavV2 删 en 为 hotRank 的热榜项。帖子详情页是随包下发的离线 H5（frontendofflinepkg 的 bbs-detailapp-opg 包），脚本改写该接口的升级清单，把详情包的下载地址与 md5 换成本仓库的改色包（深色变量改 OLED 黑）；另有一段 bbs-m-web 主题 CSS 改写，作用于 m.hupu.com 网页版（详情页不走它）。basketballapi/news/v3/tab（tagCode=nba）：入口清单删「战术百科」与「2K手游」，保留赛程、数据、主队。
 // - 2026-11-21 Muse：新增 getRecommendList 游戏推广卡过滤（服务器文案特征法，原独立插件 hupu-gamecard 合并进来，命中弹通知报标题）。
 // - 2026-11-25 Muse：v1 真机漏检（鬼杀队卡再现、无通知）。二进制 Swift 元数据定案游戏卡模型 HCHomeRecommendGameItemModel 独有键 actionButtonTitle/actionButtonScheme/actionLabelName，v2 改以结构键为主判据（命中任一即删）、文案组为备判据。
@@ -16,6 +15,31 @@
 
     // 请求阶段（无 $response）：广告接口不发网络请求，直接本地回无填充，省掉开屏等待
     if (typeof $response === 'undefined') {
+      // 点赞版本修复（2026-12-25）：服务器对 8.1.9 的 recommend（点赞）接口回 code 500「应用版本过旧」，
+      // 只对这一个接口把网址与 UA 里的版本号改成 8.2.81 再发出；签名只签请求体、不覆盖网址与 UA。开关 like_version_fix 默认开。
+      if (url.indexOf('/bbsintapi/recommend/v1/recommend') !== -1) {
+        var likeFixOn = true;
+        if (typeof $argument !== 'undefined' && $argument !== null) {
+          if (Array.isArray($argument)) likeFixOn = ($argument[0] !== false && $argument[0] !== 'false');
+          else if (typeof $argument === 'object') likeFixOn = ($argument.like_version_fix !== false && $argument.like_version_fix !== 'false');
+          else likeFixOn = ($argument !== false && $argument !== 'false');
+        }
+        if (likeFixOn) {
+          var newUrl = url.replace(/\/[^\/]+(\/bbsintapi\/recommend\/)/, '/8.2.81$1');
+          var hdrs = ($request && $request.headers) || {};
+          var newHeaders = {};
+          Object.keys(hdrs).forEach(function (k) {
+            var v = hdrs[k];
+            if (typeof v === 'string' && v.indexOf('prokanqiu/') !== -1) v = v.replace(/prokanqiu\/[\d.]+/, 'prokanqiu/8.2.81');
+            newHeaders[k] = v;
+          });
+          console.log('[hupu] 点赞版本修复: ' + url + ' -> ' + newUrl);
+          $done({ url: newUrl, headers: newHeaders });
+        } else {
+          $done({});
+        }
+        return;
+      }
       if (url.indexOf('interfaceAd/getOther') !== -1) {
         $done({ response: { status: 200, headers: { 'Content-Type': 'application/json' }, body: '{"ad_code":-41,"show_type":0,"ads":[]}' } });
       } else {
@@ -114,6 +138,7 @@
         if (tm) firstTitle = tm[1];
         console.log('[游戏卡] 已过滤 ' + dropped.length + ' 条，标题：' + firstTitle);
         console.log('[游戏卡] 被删条目：' + JSON.stringify(dropped[dropped.length - 1]).slice(0, 1200));
+        $notification.post('虎扑游戏推广卡已过滤', '删掉 ' + dropped.length + ' 条', firstTitle || JSON.stringify(dropped[dropped.length - 1]).slice(0, 200));
         $done({ body: JSON.stringify(obj) });
         return;
       }
