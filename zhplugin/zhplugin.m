@@ -729,68 +729,48 @@
 //     态。其余（层级维护/对账/保险丝/落盘/横幅·气
 //     泡·胶囊各段/纯黑/设置）与 v4.14 逐字一致。回
 //     滚 = v4.14。
-//   v5.1（2026-12-25，配方版：回原生换装 + 点评透镜
-//     配方）：基线 v4.15（原生线最新）。决策链——v5
-//     自绘版真机反馈缺原生透镜的 Q 弹（分段控件透镜
-//     与真 UITabBar 的 platter 物理不同档、配置无
-//     解），用户坚持查点评何以两者兼得；大众点评
-//     11.78.2 拆包定案（工件 dianping-glass/
-//     liquidglass_classes_corrected.txt）：点评首页
-//     栏 MAYHomeLiquidGlassTabBar 就是真 UITabBar
-//     子类，透镜变色/放大/Q 弹全是系统 platter 采
-//     样，无自研逐帧驱动；其配方三件套——①图标图
-//     喂入前过 AlwaysTemplate（MAY 两处、MED 一
-//     处，参数实证 w2=1）；②栏级 tintColor 实设品
-//     牌色 #F03D37 + unselectedItemTintColor 实
-//     设未选色（appearance 只设标题属性、不设
-//     iconColor）；③MED 变体另有
-//     p_discardResidualSelectionCopies：
-//     performWithoutAnimation 内对当前 index 重走
-//     p_applySelectionAtIndex:（含对内层真栏
-//     setSelectedItem:）+ layoutIfNeeded，逼系统丢
-//     弃 SelectedContentView 残留副本重新采样。用户
-//     拍板「出 v5.1：回原生栏 + 点评配方」。本版落
-//     点（形态/位置/层级/显隐/保险丝沿 v4.15 不动，
-//     自绘路径不带入）：
-//       ①模板图：ZPSwapNormImage 普通图标输出改
-//         AlwaysTemplate（退化直返路同改）；头像
-//         例外保持 AlwaysOriginal + 圆形裁剪（彩
-//         色头像模板化会成色块，v4.15 口径）。知乎
-//         普通图标为单色字形、两态差异由图本体形
-//         状（描边/填充）携带，模板化后靠 tint 上
-//         色、形状差异不丢；若某图标原为多色烘焙
-//         会被单色化，真机判读看四图标是否变样。
-//       ②tint 两件：原生栏每轮钉 tintColor 与
-//         unselectedItemTintColor 为同一只动态墨
-//         色（ZPSwapInkColor：浅黑/深白，知乎原口
-//         径两态同色、不学点评品牌红）；动态色随
-//         trait 解析、深浅就地换肤自动跟随（栏的
-//         overrideUserInterfaceStyle 已逐轮钉知乎
-//         主题）。此钉同时封死 v4.11 的发蓝前科：
-//         不设 tint 时模板图会吃窗口继承的品牌蓝。
-//       ③同位重提交（ZPSwapResubmitSelection，
-//         学 MED ③）：performWithoutAnimation 内
-//         对当前 selectedItem 原位重设一次（同一
-//         item 对象、不切邻格）+ layoutIfNeeded。
-//         与 v4.17 异位循环（sel→other→sel）的区
-//         别：同位、无动画包裹、且点评线上代码正
-//         是如此刷采样副本——治冷启首帧未定型、
-//         真人首点后等比缩至 0.89 的跳变，此为待
-//         验证假设（同位重设是否真触发系统重采样
-//         静态不可判，点评同构代码的存在是旁证）。
-//         触发点：items 每次（重）建后的同一轮 +
-//         栏首次入窗且布局完成（window 在位、
-//         bounds 非空）的第一个同步轮，各落一条
-//         落盘信号行并累计计数/最近触发点进诊断。
-//         程序化设 selectedItem 不回 delegate
-//         （UIKit 语义，本函数每轮同步本就如此），
-//         路由漏斗零影响。
-//     诊断：换装节新增「配方（v5.1）」行——两 tint
-//     在当前 trait 下的解析实值、逐 item 图/选中图
-//     渲染模式、重提交累计次数与最近触发点。其余
-//     （层级维护/对账/保险丝/落盘/横幅·气泡·胶囊
-//     各段/纯黑/设置）与 v4.15 逐字一致。回滚 =
-//     v4.15（或 v4.14 定版）。
+//
+//   v5.2（2026-12-25，稳定基线恢复 + 呈现前预切换实
+//     验）：基线回到 v4.15 逐字形态——v5.1 的点评配方
+//     三件套（模板图/双 tint 同钉/同位重提交）整套剥
+//     离：同位重提交经 v5.1 真机证伪且尸检定案为帮凶
+//     （签名含现抓图指针 → 每点必全表重建，重提交与
+//     重建 1:1 耦合、又在点选后一 tick 透镜飞行途中
+//     执行，等于每点亲手打断系统定型、逼其在不同瞬
+//     时几何上重采样，大小遂每点重掷）；模板路径同规
+//     格喂入冷启渲染已与原图分岔（24.4 vs 32），且知
+//     乎两态同色、模板化无色可变。故图标喂入回到
+//     AlwaysOriginal、tint 通道不设、重提交整段删除。
+//     本版唯一新机制 = 呈现前预切换（待验证）：换装
+//     安装完成、items 首次喂入后的第一个成功同步轮
+//     末尾（状态已置当班后），进程内仅一次——若原生
+//     栏尚未呈现给用户（不在窗口内 / 窗口隐藏 / App
+//     仍在启动相位），经现行路由同一入口（原生栏
+//     delegate 的 tabBar:didSelectItem: 全套簿记）发
+//     两次漏斗调用：先切到过滤序下标 1（当前即 1 时
+//     切 0）、再切回当前 tab，全程与真点同链（漏斗
+//     didClickTabBarItem:model → 知乎 switchToTab:），
+//     意在把真人首点才触发的系统选中内容渲染定型提
+//     前到呈现前逼出，追求冷启第一眼即稳态 28.5、永
+//     不跳。区别于 v4.17 已失败的 item 级 selectedItem
+//     改写：那次只动栏自身选中属性、无 delegate/漏
+//     斗/页面切换；本版走的是控制器级真切换全程。
+//     可见性门：原生栏已在未隐藏窗口且 App 已激活
+//     （如会话中途在设置里开玻璃开关）→ 跳过并落盘，
+//     行为退回 v4.15 的首点跳变，绝不在用户眼前翻
+//     页。不可见性论证：执行点在安装轮内同步完成，
+//     执行时原生栏不在窗口内（或窗口未显/启动未完，
+//     用户所见仍是启动画面），中间页（目标 tab）虽被
+//     真建出来，但其视图状态从未进入一次对用户呈现
+//     的帧提交。收尾选中下标/原栏数据面/同步状态与
+//     未执行时一致（切回原 tab、路由记录终值 = 原下
+//     标）；对账回路按普通切换被排队两次，+0.45s 复
+//     查判据与切回后状态静态核过、无害（见
+//     PATCH_NOTES）。任一步异常即放弃并落盘、不重
+//     试；预切换结局（执行/跳过/放弃+原因）落盘信号
+//     链并进诊断。若本版真机仍跳：按约定封存跳变问
+//     题、不再另出新招，v4.15 形态即定版形态。回
+//     滚 = v4.15。
 //
 //// 纯黑背景口径（本轮静态定案，详见 PATCH_NOTES v3 段）：
 //   知乎颜色总发色点是 ZHThemeManage（ZHCoreTheme）：
@@ -883,9 +863,6 @@ static char kNavReconSchedKey; // 对账排队计数（NSNumber，v4.9，诊断�
 static char kNavReconActKey;   // 对账执行计数（NSNumber，v4.9，诊断用）
 static char kNavReconSkipKey;  // 对账跳过计数（NSNumber，v4.9，诊断用）
 static char kNavReconLastKey;  // 最近一次对账决定（NSString，RETAIN，v4.9，诊断用）
-static char kNavSwapResubmitCntKey;  // 同位重提交累计次数（NSNumber，v5.1，诊断用）
-static char kNavSwapResubmitLastKey; // 最近一次同位重提交触发点（NSString，RETAIN，v5.1，诊断用）
-static char kNavSwapWinDoneKey;      // 首次入窗布局重提交已跑标记（NSNumber BOOL，v5.1）
 static NSTimeInterval gZP49FacadeHideAt = 0; // ZHAppModuleAPI 门面最近一次藏调用时刻（NSDate 参考时刻口径，v4.9 门面观察钩写、对账读）
 static NSInteger gZP49FacadeHideCnt = 0;     // ZHAppModuleAPI 门面藏调用总计数（v4.9，诊断用）
 static char kSchedKey;     // 已排队布局标记
@@ -2317,23 +2294,19 @@ static BOOL ZPImageInkRect(UIImage *img, CGRect *outInk) {
 // 布正中——墨迹恒落在画布内（32 < 36、四边至少留
 // 2pt；源图的透明边距可被画布裁掉、字形本体不裁）。
 // 墨迹量测失败（无 CGImage/全透明/墨迹过小）回落整图
-// 外接框作墨迹、同口径定标。系统槽位对 36pt 图的实
-// 际渲染尺寸无静态证据、待真机截图量。
-// v5.1 渲染模式改点评配方：普通图标一律
-// AlwaysTemplate（点评 MAY/MED 实证：模板图喂入、靠
-// 栏 tint 上色、系统 platter 采样变色/放大）；头像例
-// 外保持 AlwaysOriginal（彩色头像模板化会成色块）+
-// 同链定标与圆形裁剪（裁剪椭圆按绘入矩形内切）。
+// 外接框作墨迹、同口径定标。两态图一律 AlwaysOriginal
+// 直用原图（v4.14 颜色口径：原版两态差异由图片本体携
+// 带、全模块不写 tint）；头像同链（按其墨迹定标 + 圆
+// 形裁剪，裁剪椭圆改按绘入矩形内切）。系统槽位对
+// 36pt 图的实际渲染尺寸无静态证据、待真机截图量。
 static UIImage *ZPSwapNormImage(UIImage *img, BOOL avatar) {
     if (!img) return nil;
-    UIImageRenderingMode mode = avatar ? UIImageRenderingModeAlwaysOriginal
-                                       : UIImageRenderingModeAlwaysTemplate;
     CGRect ink;
     if (!ZPImageInkRect(img, &ink) || ink.size.width < 2 || ink.size.height < 2)
         ink = CGRectMake(0, 0, img.size.width, img.size.height);
     CGFloat inkLong = MAX(ink.size.width, ink.size.height);
     if (inkLong <= 0) // 退化图（零尺寸）：原样改渲染模式返回，不进渲染器
-        return [img imageWithRenderingMode:mode];
+        return [img imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
     CGFloat s = 32.0 / inkLong;
     CGSize ds = CGSizeMake(img.size.width * s, img.size.height * s);
     CGFloat dx = 18.0 - (ink.origin.x + ink.size.width / 2) * s;
@@ -2347,7 +2320,7 @@ static UIImage *ZPSwapNormImage(UIImage *img, BOOL avatar) {
         [img drawInRect:draw];
     }];
     [renderer release];
-    return [out imageWithRenderingMode:mode];
+    return [out imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
 }
 
 // 自建离树 item 的翻态补帧：临时翻 themeSelected +
@@ -2509,56 +2482,62 @@ static void ZPSwapSyncDots(UIView *bar, UITabBar *nativeBar,
     ZPSwapApplyDotVisibility(bar);
 }
 
-// 配方墨色（v5.1）：知乎原口径两态同色——浅色实心黑、
-// 深色实心白。动态色单例（进程级长存、故意不释放）：随
-// 视图 trait 解析，栏的 overrideUserInterfaceStyle 已逐
-// 轮钉知乎主题、深浅换肤自动跟随，无需重建。原生栏的
-// tintColor 与 unselectedItemTintColor 每轮同钉此色
-// （点评配方②的知乎口径版：两通道同值）。
-static UIColor *ZPSwapInkColor(void) {
-    static UIColor *ink = nil;
-    if (!ink) {
-        ink = [[UIColor colorWithDynamicProvider:
-            ^UIColor *(UITraitCollection *tc) {
-                return tc.userInterfaceStyle == UIUserInterfaceStyleDark
-                    ? [UIColor whiteColor] : [UIColor blackColor];
-            }] retain];
+// 呈现前预切换（v5.2 实验，机制与不可见性论证见文件头
+// v5.2 段）：换装第一个成功同步轮末尾、状态已置当班后
+// 调用，进程内仅一次（执行/跳过/放弃都置位、绝不重
+// 试）。经原生栏 delegate 的 tabBar:didSelectItem: 同一
+// 入口发两次路由（→ 漏斗 didClickTabBarItem:model →
+// 知乎 switchToTab: 全程），先切到过滤序下标 1（当前
+// 即 1 时切 0）、再切回当前下标；不直调原生栏
+// selectedItem（那是 v4.17 已失败的 item 级路子）。可
+// 见性门：原生栏已在未隐藏窗口且 App 已激活 = 已呈现
+// 给用户 → 跳过并落盘，行为退回 v4.15 首点跳变。
+static BOOL gSwapPreSwitchDone = NO;
+static NSString *gSwapPreSwitchNote = nil; // 诊断用结局（字面量、进程级长存）
+static void ZPSwapPreSwitch(UIView *bar, UITabBar *nb, NSArray *models,
+                            NSInteger sel) {
+    if (gSwapPreSwitchDone) return;
+    gSwapPreSwitchDone = YES;
+    NSInteger n = (NSInteger)models.count;
+    if (!nb || n < 2 || sel < 0 || sel >= n ||
+        (NSInteger)nb.items.count != n) {
+        gSwapPreSwitchNote = @"已放弃（数据面不齐）";
+        ZPSignalLog(@"预切换: 已放弃 原因=数据面不齐");
+        return;
     }
-    return ink;
-}
-
-// 同位重提交（v5.1，学点评 MEDLiquidGlassTabBar 的
-// p_discardResidualSelectionCopies——其实现为
-// performWithoutAnimation 内对当前 index 重走
-// p_applySelectionAtIndex:（内含对内层真 UITabBar 的
-// setSelectedItem:）再 layoutIfNeeded）：在此等价为对
-// 当前 selectedItem 原位重设一次（同一 item 对象、不切
-// 邻格——与 v4.17 已失败的异位选中循环严格区分）+
-// layoutIfNeeded，同在 performWithoutAnimation 内，逼
-// 系统丢弃 SelectedContentView 残留的旧选中内容副本、
-// 按当前内容重新采样。程序化设 selectedItem 不回
-// delegate（UIKit 语义），路由漏斗零影响。每次触发累
-// 计计数 + 最近触发点存 bar 供诊断，并落一条落盘信号
-// 行。同位重设是否真触发系统重采样静态不可判——本版
-// 核心待验证假设，判读看信号行与冷启首帧大小。
-static void ZPSwapResubmitSelection(UIView *bar, UITabBar *nb,
-                                    NSString *trigger) {
-    if (!nb || nb.items.count == 0) return;
-    UITabBarItem *cur = nb.selectedItem;
-    if (!cur) return;
-    [UIView performWithoutAnimation:^{
-        nb.selectedItem = cur;
-        [nb layoutIfNeeded];
-    }];
-    NSNumber *cntN = objc_getAssociatedObject(bar, &kNavSwapResubmitCntKey);
-    NSInteger cnt = cntN ? cntN.integerValue + 1 : 1;
-    objc_setAssociatedObject(bar, &kNavSwapResubmitCntKey, @(cnt),
-                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(bar, &kNavSwapResubmitLastKey, trigger ?: @"-",
-                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (nb.window && !nb.window.hidden &&
+        [UIApplication sharedApplication].applicationState ==
+            UIApplicationStateActive) {
+        gSwapPreSwitchNote = @"已跳过（已可见）";
+        ZPSignalLog(@"预切换: 已跳过 原因=已可见");
+        return;
+    }
+    NSInteger target = (sel == 1) ? 0 : 1;
+    ZHPluginHandler *handler = ZPHandler();
+    @try {
+        [handler tabBar:nb didSelectItem:nb.items[target]];
+    } @catch (NSException *e) {
+        gSwapPreSwitchNote = @"已放弃（切出异常）";
+        ZPSignalLog([NSString stringWithFormat:
+            @"预切换: 已放弃 原因=切出异常 %@", e.name ?: @"-"]);
+        return;
+    }
+    // 切回无条件执行：切出已调用漏斗，无论其内部是否真
+    // 切换成功，切回都是把状态领回原 tab 的正规路由；
+    // 若切出被知乎拦截未切换，切回等价于对当前 tab 的
+    // 一次重路由，冷启首屏未呈现、无可见副作用。
+    @try {
+        [handler tabBar:nb didSelectItem:nb.items[sel]];
+    } @catch (NSException *e) {
+        gSwapPreSwitchNote = @"已执行（切回异常）";
+        ZPSignalLog([NSString stringWithFormat:
+            @"预切换: 已执行 切回异常 %@", e.name ?: @"-"]);
+        return;
+    }
+    gSwapPreSwitchNote = @"已执行";
     ZPSignalLog([NSString stringWithFormat:
-        @"重提交: 第%ld次 触发=%@ 手段=同位重设selectedItem+layoutIfNeeded（performWithoutAnimation）",
-        (long)cnt, trigger ?: @"-"]);
+        @"预切换: 已执行 目标=%ld 路径=漏斗全程",
+        (long)ZHModelIdentifier(models[target])]);
 }
 
 // 换装同步主体（状态已置构建中后调用）。失败分两级：槽位未
@@ -2705,7 +2684,6 @@ static NSInteger ZPSwapSyncInner(UIView *bar, NSArray *models) {
     // 一律直建在原生栏身上（虎扑 v0.9 教训：不靠任何控制器
     // 侧同步）。
     NSString *lastSig = objc_getAssociatedObject(bar, &kNavProbeSigKey);
-    BOOL rebuilt = NO; // v5.1：本轮是否刚重建 items（同位重提交触发点①的判据）
     if (![sig isEqualToString:lastSig] || nb.items.count != (NSUInteger)n) {
         NSMutableArray *items = [NSMutableArray array];
         for (NSInteger i = 0; i < n; i++) {
@@ -2735,7 +2713,6 @@ static NSInteger ZPSwapSyncInner(UIView *bar, NSArray *models) {
         [ap release];
         objc_setAssociatedObject(bar, &kNavProbeSigKey, sig,
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        rebuilt = YES;
     }
     // 保险丝数据判据：整表重建后原生 items 数必须与 models
     // 一致（只认数据、不看 frame/形态）。
@@ -2773,14 +2750,6 @@ static NSInteger ZPSwapSyncInner(UIView *bar, NSArray *models) {
                                            : UIUserInterfaceStyleLight;
     if (nb.overrideUserInterfaceStyle != wantStyle)
         nb.overrideUserInterfaceStyle = wantStyle;
-    // v5.1 配方②：两 tint 通道每轮同钉动态墨色（指针比对、
-    // 同值零写入）。模板图靠它上色——不钉则吃窗口继承的
-    // 知乎品牌蓝（v4.11 发蓝前科），钉成两态同色后选中/
-    // 未选只差图本体形状（描边/填充）、与知乎原口径一致。
-    UIColor *ink = ZPSwapInkColor();
-    if (nb.tintColor != ink) nb.tintColor = ink;
-    if (nb.unselectedItemTintColor != ink)
-        nb.unselectedItemTintColor = ink;
     if (gNavLastRouted >= 0 && gNavLastRouted < n &&
         [NSDate timeIntervalSinceReferenceDate] - gNavLastRouteAt < 1.0)
         sel = gNavLastRouted; // 用户刚路由 1 秒内优先（防换图/themeSelected 滞后打回，自建胶囊口径平移）
@@ -2794,23 +2763,6 @@ static NSInteger ZPSwapSyncInner(UIView *bar, NSArray *models) {
     if (nb.items.count == (NSUInteger)n &&
         nb.selectedItem != nb.items[sel])
         nb.selectedItem = nb.items[sel];
-    // v5.1 同位重提交（学点评 MED 刷采样副本，见
-    // ZPSwapResubmitSelection）：触发点①——本轮刚重建
-    // items（新内容刚喂入、选中位刚落定，正是残留旧副
-    // 本最可能与新内容脱钩的时刻）；触发点②——栏首次
-    // 入窗且布局完成（window 在位、bounds 非空）的第一
-    // 个同步轮（冷启首帧定型点，标记先置、防同轮重入）。
-    // 两触发点可在同一轮叠加（冷启首轮常如此），各自落
-    // 行、幂等无害。收尾下标恒为上方落定的 sel，路由计
-    // 数不经此变（程序化赋值不回 delegate，静态已核）。
-    if (rebuilt) ZPSwapResubmitSelection(bar, nb, @"items重建后");
-    if (![objc_getAssociatedObject(bar, &kNavSwapWinDoneKey) boolValue] &&
-        nb.window && !CGRectIsEmpty(nb.bounds) &&
-        nb.items.count == (NSUInteger)n) {
-        objc_setAssociatedObject(bar, &kNavSwapWinDoneKey, @YES,
-                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        ZPSwapResubmitSelection(bar, nb, @"首次入窗布局后");
-    }
     objc_setAssociatedObject(bar, &kNavModelsKey, models,
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (!ZHNavSlotsIdentified(bar))
@@ -2818,6 +2770,10 @@ static NSInteger ZPSwapSyncInner(UIView *bar, NSArray *models) {
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     ZPSwapSyncDots(bar, nb, dotStates, dotColors);
     ZPSwapSetState(bar, ZPSwapLive);
+    // v5.2：呈现前预切换（进程内仅一次，函数内自门控；
+    // 置于状态当班后——路由同轮的对账排队等簿记与真点
+    // 全同，不特判压制）。
+    ZPSwapPreSwitch(bar, nb, models, sel);
     return ZPResLive;
 }
 
@@ -3009,26 +2965,6 @@ static void ZPSwapScheduleReconcile(UIView *bar) {
     });
 }
 
-// 颜色诊断串（v5.1）：按给定 trait 解析（动态色落到当
-// 前深浅）后报十六进制实值；非 RGB 色空间回落注明。
-static NSString *ZPSwapColorHex(UIColor *c, UITraitCollection *tc) {
-    if (!c) return @"未设";
-    UIColor *r = tc ? [c resolvedColorWithTraitCollection:tc] : c;
-    CGFloat cr = 0, cg = 0, cb = 0, ca = 0;
-    if (![r getRed:&cr green:&cg blue:&cb alpha:&ca])
-        return @"非RGB色";
-    return [NSString stringWithFormat:@"#%02X%02X%02X a=%.2f",
-        (int)(cr * 255 + 0.5), (int)(cg * 255 + 0.5),
-        (int)(cb * 255 + 0.5), ca];
-}
-static NSString *ZPSwapModeName(UIImageRenderingMode m) {
-    switch (m) {
-        case UIImageRenderingModeAlwaysTemplate: return @"模板";
-        case UIImageRenderingModeAlwaysOriginal: return @"原图";
-        default: return @"自动";
-    }
-}
-
 static void ZPAppendSwapDiag(NSMutableString *s, UIView *bar) {
     [s appendString:@"换装原生栏（v4.7 第1期·独立 UITabBar 正式换装）:\n"];
     NSInteger st = ZPSwapState(bar);
@@ -3040,6 +2976,8 @@ static void ZPAppendSwapDiag(NSMutableString *s, UIView *bar) {
     [s appendFormat:@"  状态=%@ 保险丝触发次数=%lu 最近原因=%@ 落盘关态=%@\n",
          stName, fc ? (unsigned long)fc.unsignedLongValue : 0UL, reason ?: @"-",
          ZPSwapFuseOffPersisted() ? @"ON" : @"OFF"];
+    [s appendFormat:@"  本版构成（v5.2）: v4.15 基线 + 呈现前预切换实验 预切换=%@\n",
+         gSwapPreSwitchNote ?: @"未触发"];
     UITabBar *nb = objc_getAssociatedObject(bar, &kNavProbeKey);
     if (!nb) { [s appendString:@"  原生栏: 未创建\n"]; return; }
     [s appendFormat:@"  原生栏 在树=%@ frame=%@ hidden=%d 可交互=%@（应 YES） delegate=%@ 属主控制器=%@\n",
@@ -3078,24 +3016,6 @@ static void ZPAppendSwapDiag(NSMutableString *s, UIView *bar) {
     [s appendFormat:@"  路由 didSelectItem回调=%lu 漏斗直调=%lu\n",
          dc ? (unsigned long)dc.unsignedLongValue : 0UL,
          rc ? (unsigned long)rc.unsignedLongValue : 0UL];
-    // v5.1 配方实况：两 tint 在原生栏当前 trait 下的解析
-    // 实值（应为浅 #000000 / 深 #FFFFFF）、逐 item 图/选
-    // 中图渲染模式（普通=模板、头像槽=原图）、重提交累
-    // 计次数与最近触发点（判读冷启跳变是否被治）。
-    NSNumber *rsc = objc_getAssociatedObject(bar, &kNavSwapResubmitCntKey);
-    NSString *rsl = objc_getAssociatedObject(bar, &kNavSwapResubmitLastKey);
-    NSMutableString *modes = [NSMutableString string];
-    for (UITabBarItem *ti in nb.items) {
-        if (modes.length) [modes appendString:@" "];
-        [modes appendFormat:@"%@/%@",
-         ZPSwapModeName(ti.image.renderingMode),
-         ZPSwapModeName(ti.selectedImage.renderingMode)];
-    }
-    [s appendFormat:@"  配方（v5.1） tint=%@ 未选tint=%@ 逐item渲染[图/选中图]=%@ 重提交累计=%lu 最近触发=%@\n",
-         ZPSwapColorHex(nb.tintColor, nb.traitCollection),
-         ZPSwapColorHex(nb.unselectedItemTintColor, nb.traitCollection),
-         modes.length ? (NSString *)modes : @"-",
-         rsc ? (unsigned long)rsc.unsignedLongValue : 0UL, rsl ?: @"-"];
     NSNumber *rs = objc_getAssociatedObject(bar, &kNavReconSchedKey);
     NSNumber *ra = objc_getAssociatedObject(bar, &kNavReconActKey);
     NSNumber *rk = objc_getAssociatedObject(bar, &kNavReconSkipKey);
@@ -3171,10 +3091,6 @@ static void ZHApplyBar(UIView *bar) {
         ZPSwapRemoveDots(bar);
         ZPSwapSetState(bar, ZPSwapNone);
         objc_setAssociatedObject(bar, &kNavProbeSigKey, nil,
-                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        // v5.1：首次入窗重提交标记随换装状态一并清零（重开
-        // 玻璃时干净重跑；重提交累计计数不清、供跨开关诊断）
-        objc_setAssociatedObject(bar, &kNavSwapWinDoneKey, nil,
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         ZHRestoreOriginalBar(bar);
     }
@@ -3789,7 +3705,7 @@ static void ZPSignalInitOnce(void) {
         NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
         fmt.dateFormat = @"yyyy-MM-dd HH:mm:ss";
         gSignalSessionMark = [[NSString alloc] initWithFormat:
-            @"===== zhplugin v5.1 进程启动 %@ pid=%d =====",
+            @"===== zhplugin v5.2 进程启动 %@ pid=%d =====",
             [fmt stringFromDate:[NSDate date]], (int)getpid()];
         [fmt release];
         dispatch_async(gSignalFileQueue, ^{ ZPSignalFileBoot(); });
