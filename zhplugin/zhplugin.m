@@ -753,6 +753,32 @@
 //     （点既隐藏、色值不被消费），数组对齐口径不
 //     变。其余 ident 的红点与全部数字角标逻辑逐字
 //     未动；其余与 v4.19 逐字一致。回滚 = v4.19。
+//   v4.21（2026-12-26，用户要求版：v4.20 基线 + 搜索
+//     落地页删三段）：用户截图红框点名去掉知乎搜索落地
+//     页三样——「猜你想搜」「大家都在搜」「按住提问」
+//     （搜索框下方的「AI 搜索」开关胶囊未纳入本轮，不
+//     在本轮点名三项内）。落地页为原生
+//     ZHOmniSearchViewController →
+//     AlphaSearchViewControllerV1（ZHModuleSearch，
+//     IGListKit 数据源，全模块唯一带落地页形态，静态
+//     已核）。两条漏斗：①数据源删段——hook 该 VC 自
+//     有实现 -objectsForListAdapter:（IMP
+//     0x1091da338、类型 @24@0:8@16），调 orig 后滤掉
+//     段对象 ExploreContent（猜你想搜）/
+//     HotSearchContent（大家都在搜）/
+//     HideHotSearchContent（同段「已隐藏」占位形态，
+//     删净口径）；从组装层删段、无空白占位；
+//     HistoryContent（历史搜索）与 BlockContentItem
+//     等其余段原样透传；段类缺失时该类不过滤、不
+//     崩。②浮层摘除——「按住提问」
+//     ZHVoiceSearchEntryView（ObjC 类，自有方法表无
+//     didMoveToSuperview，静态已核）加类影子
+//     didMoveToSuperview：入树即钉 hidden + 异步摘
+//     除（v4.4 B 同型，浮层不占布局槽）。无新增设置
+//     开关（与 v4.3/v4.4 同口径）。其余与 v4.20 逐字
+//     一致（消息红点屏蔽/在树补帧/换装/层级维护/对
+//     账/保险丝/落盘/横幅·气泡·胶囊各段/纯黑/设置全
+//     未动）。回滚 = v4.20。
 //
 //// 纯黑背景口径（本轮静态定案，详见 PATCH_NOTES v3 段）：
 //   知乎颜色总发色点是 ZHThemeManage（ZHCoreTheme）：
@@ -3563,7 +3589,7 @@ static void ZPSignalInitOnce(void) {
         NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
         fmt.dateFormat = @"yyyy-MM-dd HH:mm:ss";
         gSignalSessionMark = [[NSString alloc] initWithFormat:
-            @"===== zhplugin v4.20 进程启动 %@ pid=%d =====",
+            @"===== zhplugin v4.21 进程启动 %@ pid=%d =====",
             [fmt stringFromDate:[NSDate date]], (int)getpid()];
         [fmt release];
         dispatch_async(gSignalFileQueue, ^{ ZPSignalFileBoot(); });
@@ -4213,6 +4239,179 @@ static void ZPInstallSearchPillHooks(void) {
           gSearchPillEntryHookInstalled, gSearchPillShadowOk);
 }
 
+// ---- v4.21 新增点（搜索落地页删段，与上五家分开计数）----
+// 背景见文件头 v4.21 段。两条漏斗：
+//   A 数据源：AlphaSearchViewControllerV1 的
+//     -objectsForListAdapter: 是 IGListKit 数据源的唯一
+//     出口（该类自有实现，IMP 0x1091da338、类型
+//     @24@0:8@16，静态已核在类自身方法表内）——ZHSwap
+//     挂过滤：调 orig 后按类滤掉三段再返回，段从组装
+//     层消失、无空白占位。IGListAdapter 每次 reload/更
+//     新都经此出口取全量段数组、再按 IGListDiffable 做
+//     diff，过滤确定性恒定（同三类恒滤），其内部缓存/
+//     差分无不一致面。
+//   B 浮层：ZHVoiceSearchEntryView（ObjC 类，自有方法
+//     表无 didMoveToSuperview，静态已核）——类影子
+//     didMoveToSuperview 钉 hidden + 异步摘除（细则同
+//     v4.4 B：class_addMethod 只落该类、super 起点用
+//     UIView IMP 直调、异步摘除防重入/防循环）。
+static NSUInteger gSearchSegFilterCount = 0;   // A：滤除段数（逐段计）
+static NSUInteger gVoiceEntryBlockCount = 0;   // B：展示拦截数
+static BOOL gSearchSegHookInstalled = NO;
+static BOOL gVoiceEntryClassFound = NO;
+static int gVoiceEntryShadowOk = 0;            // 应 1/1
+static BOOL gSearchCleanupInstalled = NO;      // 本段自有一次守卫（防 ZHSwap 自换）
+static IMP gOrigObjectsForListAdapter = NULL;
+static IMP gSuperVoiceSetHidden = NULL;
+static IMP gSuperVoiceDidMove = NULL;
+static Class gExploreContentCls = nil;
+static Class gHotSearchContentCls = nil;
+static Class gHideHotSearchContentCls = nil;
+
+// 类定位（本段共用）：限定名/mangled 名直取 → 全类表一
+// 次性扫描。扫描按「点分末组件精确比对」，防
+// HideHotSearchContent 被 HotSearchContent 的后缀包含
+// 关系误配；同名多模块时优先 ZHModuleSearch 限定名。
+static Class ZPFindModuleClass(NSArray *names, NSString *shortName) {
+    for (NSString *n in names) {
+        Class c = NSClassFromString(n);
+        if (c) return c;
+    }
+    if (!shortName) return nil;
+    unsigned int total = (unsigned int)objc_getClassList(NULL, 0);
+    if (total == 0) return nil;
+    Class *list = (Class *)malloc(sizeof(Class) * total);
+    if (!list) return nil;
+    unsigned int filled = (unsigned int)objc_getClassList(list, (int)total);
+    unsigned int scan = filled < total ? filled : total; // 两次调用间类数若有变化，只扫已填充段
+    Class found = nil, fallback = nil;
+    for (unsigned int i = 0; i < scan; i++) {
+        NSString *name = NSStringFromClass(list[i]);
+        if (!name) continue;
+        NSString *last = [name componentsSeparatedByString:@"."].lastObject;
+        if (![last isEqualToString:shortName]) continue;
+        if ([name hasPrefix:@"ZHModuleSearch."]) { found = list[i]; break; }
+        if (!fallback) fallback = list[i];
+    }
+    free(list);
+    return found ? found : fallback;
+}
+
+// 三段类懒解析（安装时先解一次、钩子内未齐时再补解）：
+// 类缺失即保持 nil，对应过滤项自动跳过——不过滤、不崩。
+static void ZPResolveSearchSegClasses(void) {
+    if (!gExploreContentCls)
+        gExploreContentCls = ZPFindModuleClass(@[@"ZHModuleSearch.ExploreContent",
+                                                 @"_TtC14ZHModuleSearch14ExploreContent"],
+                                               @"ExploreContent");
+    if (!gHotSearchContentCls)
+        gHotSearchContentCls = ZPFindModuleClass(@[@"ZHModuleSearch.HotSearchContent",
+                                                   @"_TtC14ZHModuleSearch16HotSearchContent"],
+                                                 @"HotSearchContent");
+    if (!gHideHotSearchContentCls)
+        gHideHotSearchContentCls = ZPFindModuleClass(@[@"ZHModuleSearch.HideHotSearchContent",
+                                                       @"_TtC14ZHModuleSearch20HideHotSearchContent"],
+                                                     @"HideHotSearchContent");
+}
+
+// A 漏斗：orig 全量段数组 → 滤三段 → 返回。其余段（含
+// HistoryContent 历史搜索、BlockContentItem 通用块段）
+// 原样透传；无命中时原数组直返、不做拷贝。返回值口径
+// 与 IGListAdapterDataSource 契约一致（非持有型返回，
+// kept 走 autorelease 容器）。
+static NSArray *ZP_Search_objectsForListAdapter(id self, SEL _cmd, id adapter) {
+    NSArray *orig = gOrigObjectsForListAdapter
+        ? ((NSArray *(*)(id, SEL, id))gOrigObjectsForListAdapter)(self, _cmd, adapter)
+        : nil;
+    if (![orig isKindOfClass:[NSArray class]] || orig.count == 0) return orig;
+    ZPResolveSearchSegClasses();
+    if (!gExploreContentCls && !gHotSearchContentCls && !gHideHotSearchContentCls) return orig;
+    NSMutableArray *kept = [NSMutableArray arrayWithCapacity:orig.count];
+    NSUInteger dropped = 0;
+    for (id obj in orig) {
+        BOOL drop = (gExploreContentCls && [obj isKindOfClass:gExploreContentCls])
+                 || (gHotSearchContentCls && [obj isKindOfClass:gHotSearchContentCls])
+                 || (gHideHotSearchContentCls && [obj isKindOfClass:gHideHotSearchContentCls]);
+        if (drop) { dropped++; continue; }
+        [kept addObject:obj];
+    }
+    if (dropped == 0) return orig;
+    gSearchSegFilterCount += dropped;
+    return kept;
+}
+
+// B 影子：didMoveToSuperview——先调 super，再在「已入父
+// 视图」时计数 + 钉 hidden=YES + 主队列异步摘除（理由
+// 同 ZP_Pill_didMoveToSuperview：避 addSubview 调用栈
+// 重入；摘除后再触发时 superview=nil 即 no-op；钉隐藏
+// 走 super IMP 直调、不经任何影子）。
+static void ZP_Voice_didMoveToSuperview(id self, SEL _cmd) {
+    if (gSuperVoiceDidMove) {
+        ((void (*)(id, SEL))gSuperVoiceDidMove)(self, _cmd);
+    } else {
+        struct objc_super sup = { self, class_getSuperclass(object_getClass(self)) };
+        ((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&sup, _cmd);
+    }
+    UIView *v = (UIView *)self; // ZHVoiceSearchEntryView 为 UIView 子类（ObjC 类，静态已核）
+    if (v.superview == nil) return;
+    gVoiceEntryBlockCount++;
+    if (gSuperVoiceSetHidden) {
+        ((void (*)(id, SEL, BOOL))gSuperVoiceSetHidden)(self, @selector(setHidden:), YES);
+    } else {
+        ((void (*)(id, SEL, BOOL))objc_msgSend)(self, @selector(setHidden:), YES);
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [v removeFromSuperview];
+    });
+}
+
+// v4.21 安装（由 ZPInstallBannerHooks 在 v4.4 点之后调
+// 用，随段4 在 +load 安装）：A/B 两漏斗逐个独立装，一
+// 处缺失/失败只跳过该处、记日志，不拖累其余段；本段自
+// 带一次守卫，防 ZPInstallBannerHooks 异常重入时
+// ZHSwap 把本段钩子自换成 orig（IMP 去重）。
+static void ZPInstallSearchCleanupHooks(void) {
+    if (gSearchCleanupInstalled) return;
+    gSearchCleanupInstalled = YES;
+    // A 数据源漏斗：VC 为 Swift 类（ZHModuleSearch），
+    // 限定名/mangled 名直取、取不到再全类表扫描。
+    Class vcCls = ZPFindModuleClass(@[@"ZHModuleSearch.AlphaSearchViewControllerV1",
+                                      @"_TtC14ZHModuleSearch27AlphaSearchViewControllerV1"],
+                                    @"AlphaSearchViewControllerV1");
+    if (vcCls) {
+        gOrigObjectsForListAdapter = ZHSwap(vcCls, @selector(objectsForListAdapter:),
+                                            (IMP)ZP_Search_objectsForListAdapter);
+        gSearchSegHookInstalled = (gOrigObjectsForListAdapter != NULL);
+        if (!gSearchSegHookInstalled)
+            NSLog(@"[zhplugin] install segment search(v4.21): objectsForListAdapter: swap failed");
+    } else NSLog(@"[zhplugin] install segment search(v4.21): AlphaSearchViewControllerV1 missing, skip data funnel");
+    ZPResolveSearchSegClasses();
+    // B 浮层漏斗：先备 super 起点（UIView 两方法的
+    // IMP），再给 ZHVoiceSearchEntryView 加
+    // didMoveToSuperview 影子。绝不用 ZHSwap 改它——该
+    // 类无自有实现（静态已核），ZHSwap 会落到 UIView
+    // 实现上污染全家；若类已有自有实现致
+    // class_addMethod 失败，只跳过该影子。
+    Class voiceCls = NSClassFromString(@"ZHVoiceSearchEntryView");
+    if (!voiceCls) {
+        NSLog(@"[zhplugin] install segment search(v4.21): ZHVoiceSearchEntryView not found, skip voice funnel");
+        NSLog(@"[zhplugin] install segment search(v4.21): data=%d voiceClass=0 shadow=0/1",
+              gSearchSegHookInstalled);
+        return;
+    }
+    gVoiceEntryClassFound = YES;
+    Method mHidden = class_getInstanceMethod([UIView class], @selector(setHidden:));
+    gSuperVoiceSetHidden = mHidden ? method_getImplementation(mHidden) : NULL;
+    Method mMove = class_getInstanceMethod([UIView class], @selector(didMoveToSuperview));
+    gSuperVoiceDidMove = mMove ? method_getImplementation(mMove) : NULL;
+    if (class_addMethod(voiceCls, @selector(didMoveToSuperview), (IMP)ZP_Voice_didMoveToSuperview, "v16@0:8"))
+        gVoiceEntryShadowOk++;
+    else
+        NSLog(@"[zhplugin] install segment search(v4.21): didMoveToSuperview shadow failed on ZHVoiceSearchEntryView (own impl exists?), skip");
+    NSLog(@"[zhplugin] install segment search(v4.21): data=%d voiceClass=1 shadow=%d/1",
+          gSearchSegHookInstalled, gVoiceEntryShadowOk);
+}
+
 static void ZPAppendBannerDiag(NSMutableString *s) {
     [s appendFormat:@"横幅拦截（v3.10）: 已装=%@\n", gBannerHookInstalled ? @"YES" : @"NO"];
     if (!gBannerBlockCounts || gBannerBlockCounts.count == 0) {
@@ -4260,6 +4459,14 @@ static void ZPAppendBannerDiag(NSMutableString *s) {
      gSearchPillClassFound ? @"YES" : @"NO", gSearchPillEntryHookInstalled ? @"YES" : @"NO", gSearchPillShadowOk];
     [s appendFormat:@"  入口拦截（notifyContentRenderCompleted） = %lu\n", (unsigned long)gSearchPillEntryBlockCount];
     [s appendFormat:@"  展示拦截（SCFFloatingSearchWordView 钉隐藏/摘除） = %lu\n", (unsigned long)gSearchPillShowBlockCount];
+    // v4.21 子块：搜索落地页删段（数据源滤段 + 按住提问
+    // 浮层）——钩子/类/影子安装状态 + 两漏斗分开计数。位
+    // 置同 v4.4 子块的理由：在 v3.12 子块之前，避其无记
+    // 录 return 截断（v3.12 的 return 本身保持不动）。
+    [s appendFormat:@"横幅拦截（v4.21 搜索落地页删段）: 数据点已装=%@ 浮层类已找到=%@ 影子=%d/1\n",
+     gSearchSegHookInstalled ? @"YES" : @"NO", gVoiceEntryClassFound ? @"YES" : @"NO", gVoiceEntryShadowOk];
+    [s appendFormat:@"  滤除段（猜你想搜/大家都在搜/已隐藏占位） = %lu\n", (unsigned long)gSearchSegFilterCount];
+    [s appendFormat:@"  展示拦截（ZHVoiceSearchEntryView 钉隐藏/摘除） = %lu\n", (unsigned long)gVoiceEntryBlockCount];
     // v3.12 子块：直答冷启气泡入口（ZHZhidaTab
     // tryShowColdStartBubble）单独计数，与 FloatNotice 两表分开。
     [s appendFormat:@"横幅拦截（v3.12 直答冷启气泡）: 已装=%@\n", gBanner312Installed ? @"YES" : @"NO"];
@@ -4358,6 +4565,9 @@ static void ZPInstallBannerHooks(void) {
     // ---- v4.4 新增点：回答页搜索胶囊（独立安装函数，状态自
     // 记，不并入上面 ok/total 口径；与玻璃开关无关、常开）----
     ZPInstallSearchPillHooks();
+    // ---- v4.21 新增点：搜索落地页删段（独立安装函数，状态
+    // 自记，不并入上面 ok/total 口径；与玻璃开关无关、常开）----
+    ZPInstallSearchCleanupHooks();
     gBannerHookInstalled = (ok > 0);
     NSLog(@"[zhplugin] install segment banner: swapped %d/%d installed=%d v311 %d/%d v312=%d",
           ok, total, gBannerHookInstalled, gBanner311Ok, gBanner311Total, gBanner312Installed);
