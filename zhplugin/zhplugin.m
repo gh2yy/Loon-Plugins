@@ -737,6 +737,22 @@
 //     盘信号行（ident/补帧/图非空），换装块「取图来
 //     源」行后加「在树补帧: 次数=N」一行。其余与
 //     v4.18 逐字一致。回滚 = v4.18（或 v4.14）。
+//   v4.20（2026-12-26，用户要求版：v4.19 基线 + 消息
+//     tab 红点源头屏蔽）：用户明确要求屏蔽消息 tab 的
+//     红点。本版唯一功能改动：ZPSwapSyncInner 逐
+//     model 算出 dotShown（含 dotContainerView 实
+//     读、取不到回落 model.redDotShown、数字角标在
+//     位时抑制三路）之后、写入 dotStates 之前，对
+//     identifier 4（消息）强制 dotShown=NO——落在数
+//     据源头、记录即为 NO，覆盖点的应显/在屏对账
+//     （ZPSwapSyncDots 每轮把 dotStates 写进各点的
+//     want、ZPSwapApplyDotVisibility 按 want 布尔对
+//     账置 hidden）天然收敛为不显示，已在屏的点下
+//     一轮同步即撤下，与其余红点同一收敛路径；硬屏
+//     蔽、无设置开关。dotColors 对该槽照旧同序写入
+//     （点既隐藏、色值不被消费），数组对齐口径不
+//     变。其余 ident 的红点与全部数字角标逻辑逐字
+//     未动；其余与 v4.19 逐字一致。回滚 = v4.19。
 //
 //// 纯黑背景口径（本轮静态定案，详见 PATCH_NOTES v3 段）：
 //   知乎颜色总发色点是 ZHThemeManage（ZHCoreTheme）：
@@ -2450,6 +2466,11 @@ static NSInteger ZPSwapSyncInner(UIView *bar, NSArray *models) {
             dotShown = ZHGetBool(model, @"redDotShown", NO);
         }
         if (badge) dotShown = NO;
+        // v4.20：消息 tab（ident 4）红点源头屏蔽（用户要
+        // 求，硬屏蔽、无开关）——在此强制 NO、dotStates
+        // 记录即为 NO，覆盖点应显/在屏对账天然收敛为不
+        // 显示；其余 ident 的红点与数字角标不受影响。
+        if (ident == 4) dotShown = NO;
         [titles addObject:title ?: @""];
         [imgNs addObject:imgN ?: [NSNull null]];
         [imgSs addObject:imgS ?: [NSNull null]];
@@ -3542,7 +3563,7 @@ static void ZPSignalInitOnce(void) {
         NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
         fmt.dateFormat = @"yyyy-MM-dd HH:mm:ss";
         gSignalSessionMark = [[NSString alloc] initWithFormat:
-            @"===== zhplugin v4.19 进程启动 %@ pid=%d =====",
+            @"===== zhplugin v4.20 进程启动 %@ pid=%d =====",
             [fmt stringFromDate:[NSDate date]], (int)getpid()];
         [fmt release];
         dispatch_async(gSignalFileQueue, ^{ ZPSignalFileBoot(); });
