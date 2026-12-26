@@ -952,6 +952,61 @@
 //     换装、横幅·气泡各段、纯黑、设置全未动）。
 //     回滚 = v4.24。
 //
+//   v4.26（2026-12-26，闪退修复版：v4.25 基线 + AI 胶囊
+//     改常量手术，撤销摘除）：起因：v4.25 真机进入搜索
+//     页闪退，.ips 定案——EXC_CRASH/SIGABRT，未捕获
+//     NSException 抛自 CoreAutoLayout
+//     -[NSLayoutConstraint
+//     _setActive:mutuallyExclusiveConstraints:]（经
+//     +[NSLayoutConstraint
+//     _addOrRemoveConstraints:activate:]），调用方为知
+//     乎主程序自身帧（搜索 VC viewDidLoad/布局链），
+//     zhplugin 帧不在栈上。机制：v4.25 在胶囊落地时
+//     removeFromSuperview + 失活其约束，知乎随后激活
+//     胶囊的 SnapKit 约束时该视图已脱离层级 →「no
+//     common ancestor」类异常。对宿主视图做摘除/约束
+//     增删与宿主自身的约束管理冲突，此路封死。
+//     新机制「原地压瘪」：删摘除式清理整段（失活约
+//     束/removeFromSuperview/新增补偿约束/
+//     kZPAISearchCompConstant 全删），不摘除、不增
+//     删、不激活/失活任何约束，只改宿主自有约束的
+//     constant + 隐藏：触发仍用 AISearchSwitchView
+//     的 didMoveToSuperview 影子（宿主须为
+//     AISearchContainerView，不符跳过记原因），触发
+//     时在容器 constraints + 胶囊自身 constraints 两
+//     处找——高度约束（firstItem==胶囊、
+//     firstAttribute==Height、secondItem==nil，解码
+//     行 208、期望 constant=26）与底距约束
+//     （firstItem==胶囊、firstAttribute==Bottom、
+//     secondItem==容器、secondAttribute==Bottom，
+//     解码行 207、期望 constant=−14）→ 两条各自
+//     constant 置 0。两条都定位并改成才算成功（计数
+//     +1、信号日志记一行）；任一未定位记未命中原因
+//     （高度未定位/底距未定位 + 实读到的相关
+//     constant 值），不动任何东西。期望值 26/−14
+//     只作定位旁证（对不上也照改、日志注明实值），
+//     定位判据是 item/attribute 结构。几何自证：
+//     text.bottom = 胶囊.top − 13.5（解码行 196）为
+//     文本唯一底锚，高度 0 + 底距 0 后胶囊.top 与容
+//     器.bottom 重合，text.bottom 自动落到容器
+//     .bottom − 13.5，即原补偿目标，无需新增约束。
+//     改后容器 setNeedsLayout、胶囊 hidden=YES；另
+//     给 AISearchSwitchView 加 setHidden: 否决影子
+//     （该类无自有 setHidden:，class_addMethod 模
+//     式同语音入口否决影子，与 didMove 影子同批在
+//     +load 安装段装好、清理触发前已在岗）：任何
+//     setHidden:NO 改 YES 并计「胶囊复活否决」，
+//     setHidden:YES 放行。防重入：同一实例已手术关
+//     联标记，重复落地不重复计数（constant 已为 0
+//     时幂等跳过）。诊断段改标 v4.26，改报手术成功
+//     次数/未命中原因计数/复活否决次数/类命中（开
+//     关类/容器类）。
+//     其余与 v4.25 逐字一致（滤段六真名名单、红点
+//     逐 tab 日志与 ident==4 屏蔽行、语音入口双影
+//     子、在树补帧、换装、横幅·气泡各段、纯黑、设
+//     置全未动）。
+//     回滚 = v4.23（v4.25 已证闪退、勿用；v4.24 纯诊
+//     断增量亦可）。
 //// 纯黑背景口径（本轮静态定案，详见 PATCH_NOTES v3 段）：
 //   知乎颜色总发色点是 ZHThemeManage（ZHCoreTheme）：
 //     +colorWithName:ignoreNight: 先把名字经 performSelector 解析成 ZHColorModel 单例
@@ -3816,7 +3871,7 @@ static void ZPSignalInitOnce(void) {
         NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
         fmt.dateFormat = @"yyyy-MM-dd HH:mm:ss";
         gSignalSessionMark = [[NSString alloc] initWithFormat:
-            @"===== zhplugin v4.25 进程启动 %@ pid=%d =====",
+            @"===== zhplugin v4.26 进程启动 %@ pid=%d =====",
             [fmt stringFromDate:[NSDate date]], (int)getpid()];
         [fmt release];
         dispatch_async(gSignalFileQueue, ^{ ZPSignalFileBoot(); });
@@ -4773,54 +4828,78 @@ static void ZPInstallSearchCleanupHooks(void) {
           gSearchSegHookInstalled, gVoiceEntryShadowOk, gVoiceEntrySetHiddenShadowOk);
 }
 
-// ---- v4.22 新增点 / v4.23 改落点 / v4.25 改挂自身
-// （「AI 搜索」胶囊摘除，与上各家分开计数）----
-// 背景见文件头 v4.22/v4.23/v4.25 段。结构事实不变：
-// AISearchView init 的 setup A（0x1091d6020）第一笔
-// addSubview 挂的是内层容器 AISearchContainerView
-// （类表 0x10f6386f0），其后六笔 addSubview 的接收者
-// 全是该容器，胶囊（AISearchSwitchView）与文本视图
-// （AISearchTextView）都是容器的直接子视图；胶囊同
-// 时被文本底锚与容器底锚两头拴住，只摘视图会留下被
-// 拴死的孤儿约束把高度撑回原样，故摘除必须三步齐全
-// （停用涉胶囊约束 → 摘除 → 文本视图补底锚补偿约
-// 束），纵向约束链与 −13.5 常量出处不变（文件头
-// v4.22 段）。
-// v4.23 的容器层影子已被真机证伪（容器先落位、胶囊
-// 后出生，四次全「胶囊不在场」），整段删除；v4.25 改
-// 仿语音入口的成功模式，把影子挂到胶囊本体
-// AISearchSwitchView 自身的 didMoveToSuperview 上：
-// 胶囊落地那一刻它必然已在容器里，时序天然对齐。
-// 影子落法（本轮方法表复核，类表 0x10f638a78）：
-// AISearchSwitchView 自有方法仅 delegate/setDelegate:/
-// initWithCoder:/containerTapped/aiSwitchToggled/
-// initWithFrame:/.cxx_destruct，无自有
-// didMoveToSuperview/didMoveToWindow——走
-// class_addMethod 新增（v4.21 语音影子同型：只落该
-// 类、super 起点用 UIView IMP 直调）；安装函数内仍
-// 按自有方法表扫描分路，若运行时竟有自有
-// didMoveToSuperview 则改 ZHSwap 交换、影子内调
-// orig。
-static NSUInteger gAISearchCapsuleRemovedCount = 0; // 摘除次数（逐实例计）
+// ---- v4.22 新增点 / v4.23 改落点 / v4.25 改挂摘除
+// （已证闪退）/ v4.26 改常量手术（「AI 搜索」胶囊原
+// 地压瘪，与上各家分开计数）----
+// 背景见文件头 v4.22/v4.23/v4.25/v4.26 段。结构事实
+// 不变：AISearchView init 的 setup A（0x1091d6020）
+// 第一笔 addSubview 挂的是内层容器
+// AISearchContainerView（类表 0x10f6386f0），其后六
+// 笔 addSubview 的接收者全是该容器，胶囊
+// （AISearchSwitchView）与文本视图
+// （AISearchTextView）都是容器的直接子视图；纵向约
+// 束链（v4.22 已解码）：text.top = 容器.top + 13.5
+// （行 195）、text.bottom = 胶囊.top − 13.5（行
+// 196，文本唯一底锚）、胶囊.bottom = 容器.bottom −
+// 14（行 207，容器唯一下锚）、胶囊.height = 26（行
+// 208）。
+// v4.25 的摘除式清理（失活涉胶囊约束 → 摘除视图
+// → 补补偿约束）真机闪退已定案
+// （.ips 已证）：EXC_CRASH/SIGABRT，未捕获
+// NSException 抛自 CoreAutoLayout
+// -[NSLayoutConstraint
+// _setActive:mutuallyExclusiveConstraints:]（经
+// +[NSLayoutConstraint
+// _addOrRemoveConstraints:activate:]），调用方为知
+// 乎主程序自身帧（搜索 VC viewDidLoad/布局链），
+// zhplugin 帧不在栈上——胶囊落地摘除 + 失活约束
+// 后，知乎随后激活胶囊的 SnapKit 约束时该视图已脱
+// 离层级，「no common ancestor」类异常。对宿主视
+// 图做摘除/约束增删与宿主自身的约束管理冲突，此
+// 路封死。
+// v4.26 新机制「原地压瘪」：不摘除、不增删、不激
+// 活/失活任何约束，只改宿主自有约束对象的
+// constant + 隐藏。触发仍用胶囊本体
+// AISearchSwitchView 的 didMoveToSuperview 影子
+// （落法同 v4.25：安装时扫自有方法表分路，无自有
+// 实现走 class_addMethod 新增、有则 ZHSwap 交换，
+// super 起点用 UIView IMP 直调）；触发时在容器
+// constraints + 胶囊自身 constraints 两处定位两
+// 条目标约束（判据为 item/attribute 结构，见手
+// 术函数注释），各自 constant 置 0。几何自证：
+// text.bottom = 胶囊.top − 13.5 为文本唯一底锚；
+// 高度 0 + 底距 0 后胶囊.top 与容器.bottom 重合，
+// text.bottom 自动落到容器.bottom − 13.5，即
+// v4.22–v4.25 补偿约束的目标，无需新增约束。
+// 隐藏防复活：另给 AISearchSwitchView 加
+// setHidden: 否决影子（该类自有方法表无
+// setHidden:，class_addMethod 新增、运行时扫描分
+// 路，模式同语音入口 ZHVoiceSearchEntryView 的否
+// 决影子），与 didMove 影子同批在 +load 安装段装
+// 好、清理触发前已在岗：任何 setHidden:NO 一律改
+// YES 并计「胶囊复活否决」，setHidden:YES 放行。
+static NSUInteger gAISearchCapsuleSquashCount = 0;     // 手术成功次数（逐实例计）
+static NSUInteger gAISearchCapsuleMissHeightCount = 0; // 未命中计数：高度约束未定位
+static NSUInteger gAISearchCapsuleMissBottomCount = 0; // 未命中计数：底距约束未定位
+static NSUInteger gAISearchCapsuleReviveVetoCount = 0; // setHidden:NO 复活否决次数
 static BOOL gAISearchContainerClassFound = NO;
 static BOOL gAISearchSwitchClassFound = NO;
-static BOOL gAISearchTextClassFound = NO;
-static int gAISearchCapsuleShadowOk = 0;            // 应 1/1
-static BOOL gAISearchCapsuleInstalled = NO;       // 本段自有一次守卫（防重入自换）
+static int gAISearchCapsuleShadowOk = 0;            // didMoveToSuperview 影子，应 1/1
+static int gAISearchSetHiddenShadowOk = 0;          // setHidden: 否决影子，应 1/1
+static BOOL gAISearchCapsuleInstalled = NO;         // 本段自有一次守卫（防重入自换）
 static IMP gSuperAISwitchDidMove = NULL;
 static IMP gOrigAISwitchDidMove = NULL;             // 交换路径才有值（类竟有自有实现时）
+static IMP gSuperAISwitchSetHidden = NULL;
+static IMP gOrigAISwitchSetHidden = NULL;           // 交换路径才有值（类竟有自有实现时）
 static Class gAISearchContainerCls = nil;
 static Class gAISearchSwitchViewCls = nil;
-static Class gAISearchTextViewCls = nil;
-static char kZPAISearchCleanedKey; // 每实例防重入关联标记（落地置位、离树清位，见影子注释）
-// 补偿约束常量（出处见文件头 v4.22 段已解码行 195/196；
-// 字面量全文唯一一处，补偿约束的创建与在场核对共用）。
-static const CGFloat kZPAISearchCompConstant = -13.5;
+static char kZPAISearchSquashedKey; // 每实例已手术关联标记（成功置位、离树清位，见影子注释）
 
-// 三类懒解析（安装时先解一次、清理时未齐再补解）：口径
-// 同 v4.21 段类定位——限定名/mangled 名直取、取不到全
-// 类表扫描末组件精确比对；类缺失即保持 nil，对应步骤
-// 自动 no-op。
+// 两类懒解析（安装时先解一次、手术时未齐再补解）：
+// 口径同 v4.21 段类定位——限定名/mangled 名直取、
+// 取不到全类表扫描末组件精确比对；类缺失即保持
+// nil，对应步骤自动 no-op。压瘪机制不再需要文本
+// 视图，v4.25 的文本类解析随摘除段一并删除。
 static void ZPResolveAISearchClasses(void) {
     if (!gAISearchContainerCls)
         gAISearchContainerCls = ZPFindModuleClass(@[@"ZHModuleSearch.AISearchContainerView",
@@ -4830,104 +4909,134 @@ static void ZPResolveAISearchClasses(void) {
         gAISearchSwitchViewCls = ZPFindModuleClass(@[@"ZHModuleSearch.AISearchSwitchView",
                                                      @"_TtC14ZHModuleSearch18AISearchSwitchView"],
                                                    @"AISearchSwitchView");
-    if (!gAISearchTextViewCls)
-        gAISearchTextViewCls = ZPFindModuleClass(@[@"ZHModuleSearch.AISearchTextView",
-                                                   @"_TtC14ZHModuleSearch16AISearchTextView"],
-                                                 @"AISearchTextView");
     gAISearchContainerClassFound = (gAISearchContainerCls != nil);
     gAISearchSwitchClassFound = (gAISearchSwitchViewCls != nil);
-    gAISearchTextClassFound = (gAISearchTextViewCls != nil);
 }
 
-// 落地清理（由胶囊自身影子在落地时调用，capsule 为
-// AISearchSwitchView 实例自身、superview 已由影子确
-// 认非空）：
+// 约束扫描（一处列表）：在 list 内找两条目标约束并
+// 经出参带回（先到为准、已定位不覆盖）；涉胶囊但
+// 两条都不匹配的约束，把结构读数（一/二属性、一/
+// 二项类名、constant）拼进 seen，供未命中日志旁
+// 证。定位判据只有 item/attribute 结构：
+//   高度：firstItem==胶囊、firstAttribute==Height、
+//         secondItem==nil；
+//   底距：firstItem==胶囊、firstAttribute==Bottom、
+//         secondItem==容器、secondAttribute==
+//         Bottom。
+static void ZPScanCapsuleConstraints(NSArray *list, UIView *capsule, UIView *container,
+                                     NSLayoutConstraint **heightOut, NSLayoutConstraint **bottomOut,
+                                     NSMutableString *seen) {
+    for (NSLayoutConstraint *c in list) {
+        BOOL isHeight = (c.firstItem == (id)capsule &&
+                         c.firstAttribute == NSLayoutAttributeHeight &&
+                         c.secondItem == nil);
+        BOOL isBottom = (c.firstItem == (id)capsule &&
+                         c.firstAttribute == NSLayoutAttributeBottom &&
+                         c.secondItem == (id)container &&
+                         c.secondAttribute == NSLayoutAttributeBottom);
+        if (isHeight) { if (!*heightOut) *heightOut = c; continue; }
+        if (isBottom) { if (!*bottomOut) *bottomOut = c; continue; }
+        if (c.firstItem == (id)capsule || c.secondItem == (id)capsule) {
+            [seen appendFormat:@" [一属性=%ld 二属性=%ld 一项=%@ 二项=%@ 常量=%.1f]",
+             (long)c.firstAttribute, (long)c.secondAttribute,
+             c.firstItem ? NSStringFromClass([c.firstItem class]) : @"nil",
+             c.secondItem ? NSStringFromClass([c.secondItem class]) : @"nil",
+             c.constant];
+        }
+    }
+}
+
+// 原地压瘪手术（由胶囊自身 didMoveToSuperview 影
+// 子在落地时调用，capsule 为 AISearchSwitchView 实
+// 例自身、superview 已由影子确认非空）：
 //   0) 宿主校验：superview 须为 AISearchContainerView
-//      实例，不符则跳过并记一条信号；
-//   1) 在容器 subviews 中按类定位文本视图兄弟
-//      （AISearchTextView）——未定位则跳过并记原因、
-//      不动胶囊；
-//   2) 枚举容器自身的 constraints，firstItem/
-//      secondItem 为胶囊者逐条 active=NO（先收集后停
-//      用，避枚举期改数组），摘除后不留孤儿约束；
-//   3) 置防重入关联标记后胶囊 removeFromSuperview
-//      （摘除会重入影子、superview=nil 分支负责清标
-//      记，见影子注释）；
-//   4) 补补偿约束：文本视图.bottom == 容器.bottom −
-//      13.5（原生 NSLayoutConstraint，两侧 attribute
-//      均为 Bottom、multiplier 1、constant −13.5）；常
-//      量出自已解码的行 195/196——文本行自身留白口
-//      径：文本底锚由拴胶囊改为直拴容器底，容器高度
-//      随之收为文本高 + 13.5 + 13.5，与原链上下留白
-//      对称。同参补偿约束已在容器上在场（宿主重加胶
-//      囊后再摘的情形）则不重复添加；
-//   5) 容器 setNeedsLayout；计数 +1、信号日志记一
-//      行（含实例指针）。
-// 约束失活/新增只作用于该容器实例；不触碰
-// AISearchView 本体与其余五个子视图。
-static void ZPCleanupAISearchCapsule(UIView *capsule) {
+//      实例，不符则跳过并记一条信号（含实类名）；
+//   1) 在容器 constraints 与胶囊自身 constraints
+//      两处找两条目标约束（判据见扫描函数注释；高
+//      度约束期望 constant=26、底距期望 −14，出自
+//      已解码行 208/207，只作旁证记录）；
+//   2) 两条都定位到才动手：各自 constant 置 0（与
+//      期望值不符照改、日志注明实值）；任一未定位
+//      则整体不动、记未命中原因（高度未定位/底距
+//      未定位计数分开 + 已定位那条的实读 constant
+//      + 涉胶囊其余约束的结构读数）；两条已同为 0
+//      则幂等跳过（只补标记与钉隐藏、不重复计
+//      数）；
+//   3) 置已手术关联标记 → 容器 setNeedsLayout →
+//      胶囊 hidden=YES（走 UIView super IMP 直调、
+//      不经否决影子）→ 成功计数 +1、信号日志记一
+//      行（含实例指针与改前实值）。
+// 全程不摘除、不增删、不激活/失活任何约束：约束
+// 对象始终有效、视图始终在树，与宿主后续的约束
+// 激活无冲突面（v4.25 闪退根源即在于此）。
+static void ZPSquashAISearchCapsule(UIView *capsule) {
     ZPResolveAISearchClasses();
-    if (!gAISearchContainerCls || !gAISearchTextViewCls) {
-        ZPSignalLog(@"AI胶囊摘除: 跳过（容器/文本类未解析）");
+    if (!gAISearchContainerCls) {
+        ZPSignalLog(@"AI胶囊压瘪: 跳过（容器类未解析）");
         return;
     }
     UIView *container = capsule.superview;
     if (![container isKindOfClass:gAISearchContainerCls]) {
-        ZPSignalLog([NSString stringWithFormat:@"AI胶囊摘除: 跳过（宿主非 AISearchContainerView，实为 %@）",
+        ZPSignalLog([NSString stringWithFormat:@"AI胶囊压瘪: 跳过（宿主非 AISearchContainerView，实为 %@）",
                      NSStringFromClass([container class]) ?: @"(nil)"]);
         return;
     }
-    UIView *textView = nil;
-    for (UIView *sub in container.subviews) {
-        if (sub != capsule && [sub isKindOfClass:gAISearchTextViewCls]) { textView = sub; break; }
-    }
-    if (!textView) {
-        ZPSignalLog(@"AI胶囊摘除: 跳过（AISearchTextView 未定位，不动胶囊）");
+    NSLayoutConstraint *heightC = nil, *bottomC = nil;
+    NSMutableString *seen = [NSMutableString string];
+    ZPScanCapsuleConstraints(container.constraints, capsule, container, &heightC, &bottomC, seen);
+    ZPScanCapsuleConstraints(capsule.constraints, capsule, container, &heightC, &bottomC, seen);
+    if (!heightC || !bottomC) {
+        if (!heightC) gAISearchCapsuleMissHeightCount++;
+        if (!bottomC) gAISearchCapsuleMissBottomCount++;
+        ZPSignalLog([NSString stringWithFormat:@"AI胶囊压瘪: 未命中（%@；高度=%@ 底距=%@；涉胶囊其余约束:%@）",
+                     (!heightC && !bottomC) ? @"高度+底距未定位" : (!heightC ? @"高度未定位" : @"底距未定位"),
+                     heightC ? [NSString stringWithFormat:@"%.1f", heightC.constant] : @"未定位",
+                     bottomC ? [NSString stringWithFormat:@"%.1f", bottomC.constant] : @"未定位",
+                     seen.length ? (NSString *)seen : @" 无"]);
         return;
     }
-    NSMutableArray *toDeactivate = [NSMutableArray array];
-    for (NSLayoutConstraint *c in container.constraints) {
-        if (c.firstItem == (id)capsule || c.secondItem == (id)capsule)
-            [toDeactivate addObject:c];
+    if (heightC.constant == 0 && bottomC.constant == 0) {
+        // 幂等：两条已同为 0（同实例离树重加、约束未被
+        // 宿主重建的情形）——只补标记与钉隐藏，不重复
+        // 计数。
+        objc_setAssociatedObject(capsule, &kZPAISearchSquashedKey, @YES,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (gSuperAISwitchSetHidden) {
+            ((void (*)(id, SEL, BOOL))gSuperAISwitchSetHidden)(capsule, @selector(setHidden:), YES);
+        } else {
+            ((void (*)(id, SEL, BOOL))objc_msgSend)(capsule, @selector(setHidden:), YES);
+        }
+        return;
     }
-    for (NSLayoutConstraint *c in toDeactivate) c.active = NO;
-    objc_setAssociatedObject(capsule, &kZPAISearchCleanedKey, @YES,
+    CGFloat oldH = heightC.constant, oldB = bottomC.constant;
+    heightC.constant = 0;
+    bottomC.constant = 0;
+    objc_setAssociatedObject(capsule, &kZPAISearchSquashedKey, @YES,
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [capsule removeFromSuperview];
-    BOOL compExists = NO;
-    for (NSLayoutConstraint *c in container.constraints) {
-        if (c.firstItem == (id)textView && c.firstAttribute == NSLayoutAttributeBottom &&
-            c.secondItem == (id)container && c.secondAttribute == NSLayoutAttributeBottom &&
-            c.multiplier == 1.0 && c.constant == kZPAISearchCompConstant) { compExists = YES; break; }
-    }
-    if (!compExists) {
-        NSLayoutConstraint *comp = [NSLayoutConstraint constraintWithItem:textView
-                                                                  attribute:NSLayoutAttributeBottom
-                                                                  relatedBy:NSLayoutRelationEqual
-                                                                     toItem:container
-                                                                  attribute:NSLayoutAttributeBottom
-                                                                 multiplier:1.0
-                                                                   constant:kZPAISearchCompConstant];
-        comp.active = YES;
-    }
     [container setNeedsLayout];
-    gAISearchCapsuleRemovedCount++;
-    ZPSignalLog([NSString stringWithFormat:@"AI胶囊摘除: 已摘（实例 %p，累计 %lu 次）",
-                 capsule, (unsigned long)gAISearchCapsuleRemovedCount]);
+    if (gSuperAISwitchSetHidden) {
+        ((void (*)(id, SEL, BOOL))gSuperAISwitchSetHidden)(capsule, @selector(setHidden:), YES);
+    } else {
+        ((void (*)(id, SEL, BOOL))objc_msgSend)(capsule, @selector(setHidden:), YES);
+    }
+    gAISearchCapsuleSquashCount++;
+    ZPSignalLog([NSString stringWithFormat:@"AI胶囊压瘪: 已瘪（实例 %p，高度 %.1f→0 底距 %.1f→0，累计 %lu 次）%@",
+                 capsule, oldH, oldB, (unsigned long)gAISearchCapsuleSquashCount,
+                 (oldH != 26.0 || oldB != -14.0) ? @"（实值与期望 26/-14 不符，已照改）" : @""]);
 }
 
 // 影子：didMoveToSuperview（落胶囊本体
 // AISearchSwitchView）——先调 orig/super（交换路径调
 // 被换下的自有 orig、新增路径调 UIView IMP 直调），
 // 再分两路：
-//   · 离树（superview=nil）：清防重入关联标记后返
-//     回——清理内部摘除胶囊会重入到这里（摘除瞬间标
-//     记刚置位、随即被清），宿主日后重加同一实例时
-//     标记为清、影子会再次摘除（与语音否决同理）；
+//   · 离树（superview=nil）：清已手术关联标记后返
+//     回——宿主日后重加同一实例时重新触发手术；约
+//     束若未被宿主重建（constant 仍同为 0），手术
+//     内幂等跳过、不重复计数；
 //   · 落地（superview 非空）：标记已置位则跳过（同
-//     一落地内的重复触发防重入），否则调清理；清理
-//     跳过（宿主不符/文本未定位）时不置标记，下次落
-//     地可重试。
+//     一落地内的重复触发防重入），否则调压瘪手
+//     术；手术跳过（宿主不符/类未解析）或未命中
+//     时不置标记，下次落地可重试。
 static void ZP_AISwitch_didMoveToSuperview(id self, SEL _cmd) {
     if (gOrigAISwitchDidMove) {
         ((void (*)(id, SEL))gOrigAISwitchDidMove)(self, _cmd);
@@ -4939,38 +5048,76 @@ static void ZP_AISwitch_didMoveToSuperview(id self, SEL _cmd) {
     }
     UIView *v = (UIView *)self; // AISearchSwitchView 为 UIView 子类（Swift 类，静态已核）
     if (v.superview == nil) {
-        objc_setAssociatedObject(v, &kZPAISearchCleanedKey, nil,
+        objc_setAssociatedObject(v, &kZPAISearchSquashedKey, nil,
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         return;
     }
-    if (objc_getAssociatedObject(v, &kZPAISearchCleanedKey)) return;
-    ZPCleanupAISearchCapsule(v);
+    if (objc_getAssociatedObject(v, &kZPAISearchSquashedKey)) return;
+    ZPSquashAISearchCapsule(v);
 }
 
-// v4.25 安装（由 ZPInstallBannerHooks 在 v4.21 点之后
-// 调用，随段4 在 +load 安装）：先查
-// AISearchSwitchView 自有方法表——本轮二进制复核无
-// 自有 didMoveToSuperview/didMoveToWindow，走
-// class_addMethod 新增影子；若运行时竟有自有
-// didMoveToSuperview 实现，改走 ZHSwap 交换（影子内
-// 调 orig）；若只有 didMoveToWindow 自有实现、与本影
-// 子无关，仍走新增路径。绝不在无自有实现时用 ZHSwap
-// 改它（会落到 UIView 实现上污染全家）。本段自带一
-// 次守卫，防 ZPInstallBannerHooks 异常重入时重复装
-// 钩。
+// 影子：setHidden: 否决（落胶囊本体
+// AISearchSwitchView，与 didMoveToSuperview 影子同
+// 批安装、压瘪触发前已在岗）——宿主对胶囊有主动显
+// 隐管理（AISearchView 的状态刷新会按开关态
+// setHidden:），压瘪后钉 hidden=YES 可能被
+// setHidden:NO 重新亮出（亮出也是 0 高、只余防复
+// 活口径）。本影子：入参 NO（试图复活）一律改 YES
+// 落地并计「胶囊复活否决」+ 记一条信号日志；入参
+// YES 放行。落地走交换路径调 orig、新增路径调
+// UIView 的 super IMP 直调，绝不把 NO 透传下去；
+// 插件自身的钉隐藏走 super IMP 直调、不经本影
+// 子，无自递归。模式与语音入口
+// ZHVoiceSearchEntryView 的否决影子（v4.23）同
+// 型；本影子只落 AISearchSwitchView 类，不影响任
+// 何其他类。
+static void ZP_AISwitch_setHidden(id self, SEL _cmd, BOOL hidden) {
+    if (!hidden) {
+        gAISearchCapsuleReviveVetoCount++;
+        ZPSignalLog([NSString stringWithFormat:@"AI胶囊复活否决: 实例 %p（累计 %lu 次）",
+                     self, (unsigned long)gAISearchCapsuleReviveVetoCount]);
+    }
+    if (gOrigAISwitchSetHidden) {
+        ((void (*)(id, SEL, BOOL))gOrigAISwitchSetHidden)(self, _cmd, YES);
+    } else if (gSuperAISwitchSetHidden) {
+        ((void (*)(id, SEL, BOOL))gSuperAISwitchSetHidden)(self, @selector(setHidden:), YES);
+    } else {
+        struct objc_super sup = { self, class_getSuperclass(object_getClass(self)) };
+        ((void (*)(struct objc_super *, SEL, BOOL))objc_msgSendSuper)(&sup, @selector(setHidden:), YES);
+    }
+}
+
+// v4.26 安装（由 ZPInstallBannerHooks 在 v4.21 点之后
+// 调用，随段4 在 +load 安装）：两影子同批装——先备
+// UIView 两方法的 super IMP，再查 AISearchSwitchView
+// 自有方法表一次扫描分路两影子（本轮二进制复核：
+// 其自有方法仅 delegate/setDelegate:/initWithCoder:/
+// containerTapped/aiSwitchToggled/initWithFrame:/
+// .cxx_destruct，didMoveToSuperview 与 setHidden:
+// 均无自有实现 → 均走 class_addMethod 新增；运行时
+// 竟有自有实现则各自改 ZHSwap 交换、影子内调
+// orig）。绝不在无自有实现时用 ZHSwap 改它们（会落
+// 到 UIView 实现上污染全家）。本段自带一次守卫，防
+// ZPInstallBannerHooks 异常重入时重复装钩。
 static void ZPInstallAISearchCapsuleHooks(void) {
     if (gAISearchCapsuleInstalled) return;
     gAISearchCapsuleInstalled = YES;
     ZPResolveAISearchClasses();
     if (!gAISearchSwitchViewCls) {
-        NSLog(@"[zhplugin] install segment aisearch(v4.25): AISearchSwitchView missing, skip");
+        NSLog(@"[zhplugin] install segment aisearch(v4.26): AISearchSwitchView missing, skip");
         return;
     }
-    BOOL ownDidMove = NO;
+    Method mMove = class_getInstanceMethod([UIView class], @selector(didMoveToSuperview));
+    gSuperAISwitchDidMove = mMove ? method_getImplementation(mMove) : NULL;
+    Method mHidden = class_getInstanceMethod([UIView class], @selector(setHidden:));
+    gSuperAISwitchSetHidden = mHidden ? method_getImplementation(mHidden) : NULL;
+    BOOL ownDidMove = NO, ownSetHidden = NO;
     unsigned int mcount = 0;
     Method *mlist = class_copyMethodList(gAISearchSwitchViewCls, &mcount);
     for (unsigned int i = 0; i < mcount; i++) {
-        if (method_getName(mlist[i]) == @selector(didMoveToSuperview)) { ownDidMove = YES; break; }
+        SEL name = method_getName(mlist[i]);
+        if (name == @selector(didMoveToSuperview)) ownDidMove = YES;
+        else if (name == @selector(setHidden:)) ownSetHidden = YES;
     }
     if (mlist) free(mlist);
     if (ownDidMove) {
@@ -4978,19 +5125,30 @@ static void ZPInstallAISearchCapsuleHooks(void) {
                                       (IMP)ZP_AISwitch_didMoveToSuperview);
         gAISearchCapsuleShadowOk = (gOrigAISwitchDidMove != NULL) ? 1 : 0;
         if (!gAISearchCapsuleShadowOk)
-            NSLog(@"[zhplugin] install segment aisearch(v4.25): didMoveToSuperview swap failed on AISearchSwitchView, skip");
+            NSLog(@"[zhplugin] install segment aisearch(v4.26): didMoveToSuperview swap failed on AISearchSwitchView, skip");
+    } else if (class_addMethod(gAISearchSwitchViewCls, @selector(didMoveToSuperview),
+                               (IMP)ZP_AISwitch_didMoveToSuperview, "v16@0:8")) {
+        gAISearchCapsuleShadowOk = 1;
     } else {
-        Method mMove = class_getInstanceMethod([UIView class], @selector(didMoveToSuperview));
-        gSuperAISwitchDidMove = mMove ? method_getImplementation(mMove) : NULL;
-        if (class_addMethod(gAISearchSwitchViewCls, @selector(didMoveToSuperview),
-                            (IMP)ZP_AISwitch_didMoveToSuperview, "v16@0:8"))
-            gAISearchCapsuleShadowOk++;
-        else
-            NSLog(@"[zhplugin] install segment aisearch(v4.25): didMoveToSuperview shadow failed on AISearchSwitchView (own impl exists?), skip");
+        NSLog(@"[zhplugin] install segment aisearch(v4.26): didMoveToSuperview shadow failed on AISearchSwitchView (own impl exists?), skip");
     }
-    NSLog(@"[zhplugin] install segment aisearch(v4.25): switchClass=1 ownDidMove=%d shadow=%d/1 containerClass=%d textClass=%d",
-          ownDidMove, gAISearchCapsuleShadowOk, gAISearchContainerClassFound, gAISearchTextClassFound);
+    if (ownSetHidden) {
+        gOrigAISwitchSetHidden = ZHSwap(gAISearchSwitchViewCls, @selector(setHidden:),
+                                        (IMP)ZP_AISwitch_setHidden);
+        gAISearchSetHiddenShadowOk = (gOrigAISwitchSetHidden != NULL) ? 1 : 0;
+        if (!gAISearchSetHiddenShadowOk)
+            NSLog(@"[zhplugin] install segment aisearch(v4.26): setHidden: swap failed on AISearchSwitchView, skip veto shadow");
+    } else if (class_addMethod(gAISearchSwitchViewCls, @selector(setHidden:),
+                               (IMP)ZP_AISwitch_setHidden, "v20@0:8B16")) {
+        gAISearchSetHiddenShadowOk = 1;
+    } else {
+        NSLog(@"[zhplugin] install segment aisearch(v4.26): setHidden: shadow failed on AISearchSwitchView, skip veto shadow");
+    }
+    NSLog(@"[zhplugin] install segment aisearch(v4.26): switchClass=1 ownDidMove=%d ownSetHidden=%d shadow=%d/1 vetoShadow=%d/1 containerClass=%d",
+          ownDidMove, ownSetHidden, gAISearchCapsuleShadowOk, gAISearchSetHiddenShadowOk,
+          gAISearchContainerClassFound);
 }
+
 
 static void ZPAppendBannerDiag(NSMutableString *s) {
     [s appendFormat:@"横幅拦截（v3.10）: 已装=%@\n", gBannerHookInstalled ? @"YES" : @"NO"];
@@ -5060,15 +5218,19 @@ static void ZPAppendBannerDiag(NSMutableString *s) {
         if (lastElems.length > 600) lastElems = [lastElems substringToIndex:600];
         [s appendFormat:@"  最近段数组元素: %@\n", lastElems];
     }
-    // v4.22 子块 / v4.23 改落点 / v4.25 改挂自身：「AI
-    // 搜索」胶囊摘除——类命中/影子安装状态 + 摘除计
-    // 数（v4.25 新机制：影子落胶囊本体）。位置同
-    // v4.21 子块的理由：在 v3.12 子块之前，避其无记录
-    // return 截断（v3.12 的 return 本身保持不动）。
-    [s appendFormat:@"横幅拦截（v4.25 AI 搜索胶囊）: 开关类已找到=%@ 容器类=%@ 文本类=%@ 影子=%d/1\n",
+    // v4.22 子块 / v4.23 改落点 / v4.25 改挂摘除 /
+    // v4.26 改常量手术：「AI 搜索」胶囊原地压瘪——类命
+    // 中/双影子安装状态 + 手术/未命中/复活否决三计数
+    // （v4.26 新机制：改常量不摘除）。位置同 v4.21 子
+    // 块的理由：在 v3.12 子块之前，避其无记录 return
+    // 截断（v3.12 的 return 本身保持不动）。
+    [s appendFormat:@"横幅拦截（v4.26 AI 搜索胶囊）: 开关类已找到=%@ 容器类=%@ 影子=%d/1 否决影子=%d/1\n",
      gAISearchSwitchClassFound ? @"YES" : @"NO", gAISearchContainerClassFound ? @"YES" : @"NO",
-     gAISearchTextClassFound ? @"YES" : @"NO", gAISearchCapsuleShadowOk];
-    [s appendFormat:@"  AI 搜索胶囊: 已摘除=%lu 次\n", (unsigned long)gAISearchCapsuleRemovedCount];
+     gAISearchCapsuleShadowOk, gAISearchSetHiddenShadowOk];
+    [s appendFormat:@"  AI 搜索胶囊: 已压瘪=%lu 次 未命中（高度未定位=%lu 底距未定位=%lu） 复活否决=%lu 次\n",
+     (unsigned long)gAISearchCapsuleSquashCount,
+     (unsigned long)gAISearchCapsuleMissHeightCount, (unsigned long)gAISearchCapsuleMissBottomCount,
+     (unsigned long)gAISearchCapsuleReviveVetoCount];
     // v3.12 子块：直答冷启气泡入口（ZHZhidaTab
     // tryShowColdStartBubble）单独计数，与 FloatNotice 两表分开。
     [s appendFormat:@"横幅拦截（v3.12 直答冷启气泡）: 已装=%@\n", gBanner312Installed ? @"YES" : @"NO"];
@@ -5171,8 +5333,9 @@ static void ZPInstallBannerHooks(void) {
     // 自记，不并入上面 ok/total 口径；与玻璃开关无关、常开）----
     ZPInstallSearchCleanupHooks();
     // ---- v4.22 新增点 / v4.23 改落点 / v4.25 改挂自
-    // 身：「AI 搜索」胶囊摘除（独立安装函数，状态自记，
-    // 不并入上面 ok/total 口径；与玻璃开关无关、常开）----
+    // 身 / v4.26 改常量手术：「AI 搜索」胶囊压瘪（独立
+    // 安装函数，状态自记，不并入上面 ok/total 口径；与
+    // 玻璃开关无关、常开）----
     ZPInstallAISearchCapsuleHooks();
     gBannerHookInstalled = (ok > 0);
     NSLog(@"[zhplugin] install segment banner: swapped %d/%d installed=%d v311 %d/%d v312=%d",
