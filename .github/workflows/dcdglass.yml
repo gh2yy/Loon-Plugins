@@ -1,0 +1,41 @@
+name: dcdglass
+on:
+  push:
+    branches: [appicon-build]
+    paths: ['.github/workflows/dcdglass.yml', 'dcdglass/**']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  dcdglass:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build DCDGlassObserve dylib
+        run: |
+          set +e
+          mkdir -p results
+          sw_vers > results/toolchain.txt 2>&1
+          xcodebuild -version >> results/toolchain.txt 2>&1
+          ls -la dcdglass/ > results/src.log 2>&1
+          md5 -q dcdglass/DCDGlassObserve.m >> results/src.log 2>&1
+          echo "== clang dylib build" > results/clang.log
+          xcrun -sdk iphoneos clang -arch arm64 -miphoneos-version-min=13.0 -dynamiclib -install_name @executable_path/DCDGlassObserve-v0.1.dylib -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore -o DCDGlassObserve-v0.1.dylib dcdglass/DCDGlassObserve.m >> results/clang.log 2>&1
+          echo "clang exit: $?" >> results/clang.log
+          file DCDGlassObserve-v0.1.dylib >> results/clang.log 2>&1
+          otool -l DCDGlassObserve-v0.1.dylib | grep -c "__mod_init_func" >> results/clang.log 2>&1
+          otool -L DCDGlassObserve-v0.1.dylib >> results/clang.log 2>&1
+          ls -la DCDGlassObserve-v0.1.dylib >> results/clang.log 2>&1
+          base64 -i DCDGlassObserve-v0.1.dylib > results/DCDGlassObserve-v0.1.dylib.b64.txt 2>&1
+          cat results/toolchain.txt results/src.log results/clang.log > results/summary.txt
+          cat results/summary.txt
+      - name: Commit results
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -B results-dcdglass
+          git add results
+          git commit -m "dcdglass results" || echo "nothing to commit"
+          git push -f origin results-dcdglass
