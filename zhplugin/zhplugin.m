@@ -715,6 +715,28 @@
 //     v4.14 逐字一致（大小/颜色/层级维护/对账/保险
 //     丝/落盘/红点/横幅·气泡·胶囊/纯黑/设置全未
 //     动）。回滚 = v4.14。
+//   v4.19（2026-12-26，修复版：v4.18 基线 + 在树翻态
+//     抓帧放行）：起因——v4.18 真机回执：诊断「取图来
+//     源」四格全报字形（改喂已落地），但冷启拖透镜到
+//     「我的」仍不变色，「图像来源决定变色」证伪。再
+//     读码钉死真因（已验证）：两态帧缓存中「我的」的
+//     选中帧 imgS 冷启为空——其 item 视图是知乎在树
+//     视图，ZPSwapFlipCapture 只许对自建离树视图翻态
+//     抓帧、在树绝不翻，只能跨轮等真选中才补上（故
+//     点一次就好）；看山/消息在原栏无视图、走自建视
+//     图，出生即可翻出选中帧；首页出生即选中故缺未
+//     选帧看不见。建出的原生 item 的 selectedImage
+//     因此回落成未选描边图，透镜滑过自然不变色。本
+//     版唯一功能改动：ZPSwapFlipCapture 的门改两
+//     路——made 视图与现行完全一致直接翻；非 made 视
+//     图仅当原栏不上屏（bar.window == nil 硬门；换
+//     装架构下原栏被摘除、hidden=1、只作数据源）时
+//     才翻，在屏维持老规矩返回；翻态/读图/按
+//     model.selected 权威态还原逐字不动、两路都完整
+//     执行。诊断最小追加：每次在树翻态执行写一条落
+//     盘信号行（ident/补帧/图非空），换装块「取图来
+//     源」行后加「在树补帧: 次数=N」一行。其余与
+//     v4.18 逐字一致。回滚 = v4.18（或 v4.14）。
 //
 //// 纯黑背景口径（本轮静态定案，详见 PATCH_NOTES v3 段）：
 //   知乎颜色总发色点是 ZHThemeManage（ZHCoreTheme）：
@@ -1388,6 +1410,11 @@ static void ZHNavSyncMadeItem(UIView *bar, UIView *item) {
 // 记本轮抓图来源（1=字形 iconImageView、2=头像
 // avatarImageView、0=未记录），诊断换装块「取图来源」行读它。
 static NSInteger gSwapIconSrc[16];
+
+// 在树补帧计数（v4.19，诊断用）：ZPSwapFlipCapture 走在树
+// 放行路（非 made + 原栏不上屏硬门）实际翻态的次数，本进
+// 程累计；诊断换装块「在树补帧」行读它。
+static NSInteger gSwapInTreeFlipCnt;
 
 // item 的有效图标（v4.18 改三段式：字形优先、头像兜底）：
 // 第一段 iconImageView 可见且有图先行（字形来源）；第二段
@@ -2169,14 +2196,28 @@ static UIImage *ZPSwapNormImage(UIImage *img, BOOL avatar) {
     return [out imageWithRenderingMode:mode];
 }
 
-// 自建离树 item 的翻态补帧：临时翻 themeSelected +
-// switchItemTheme 读另一态的图，读完按 model.selected 权
-// 威态还原（与 ZHNavSyncMadeItem 同源）。已有 item 视图（知
-// 乎自家在树视图）绝不翻——其主题态归知乎自己管，另一帧靠
-// 跨轮缓存补齐。
+// 翻态补帧：临时翻 themeSelected + switchItemTheme 读另一
+// 态的图，读完按 model.selected 权威态还原（与
+// ZHNavSyncMadeItem 同源）。老规矩（v4.18 及以前）：已有
+// item 视图（知乎自家在树视图）绝不翻——其主题态归知乎自
+// 己管、怕在屏时扰动它，另一帧靠跨轮缓存补齐；只有自建
+// 离树视图（made）才翻。v4.19 放行一格：换装架构下原栏
+// 已被摘除、hidden=1 只作数据源，其在树视图同样不在屏
+// ——非 made 视图仅当原栏不上屏（bar.window == nil 硬
+// 门）时才翻，原栏在屏则维持老规矩直接返回。起因：「我
+// 的」（在树视图）的选中帧冷启抓不到、selectedImage 回
+// 落未选描边图、透镜滑过不变色（详见文件头 v4.19 段）。
+// 本改动只影响「缺帧 && 非 made && 原栏不上屏」一格，
+// 其余组合与旧版逐项等价；翻态/读图/还原三段两路共用、
+// 还原块在两条路上都完整执行（日志与计数在还原之后）。
 static void ZPSwapFlipCapture(UIView *bar, UIView *item, NSMutableDictionary *fc) {
     NSMutableArray *made = objc_getAssociatedObject(bar, &kNavMadeItemsKey);
-    if (!made || ![made containsObject:item]) return;
+    BOOL inMade = made && [made containsObject:item];
+    BOOL inTreeFlip = NO;
+    if (!inMade) {
+        if (bar.window != nil) return; // 原栏在屏：在树视图维持绝不翻
+        inTreeFlip = YES;
+    }
     BOOL curSel = ZHGetBool(item, @"themeSelected", NO);
     ZHSetBool(item, @"setThemeSelected:", !curSel);
     if ([item respondsToSelector:@selector(switchItemTheme)])
@@ -2189,6 +2230,13 @@ static void ZPSwapFlipCapture(UIView *bar, UIView *item, NSMutableDictionary *fc
         ZHSetBool(item, @"setThemeSelected:", wantSel);
         if ([item respondsToSelector:@selector(switchItemTheme)])
             ((void (*)(id, SEL))objc_msgSend)(item, @selector(switchItemTheme));
+    }
+    if (inTreeFlip) {
+        gSwapInTreeFlipCnt++;
+        ZPSignalLog([NSString stringWithFormat:
+            @"在树补帧: ident=%ld 补=%@ 图=%@",
+            (long)ZHItemIdentifier(item),
+            curSel ? @"imgN" : @"imgS", img2 ? @"非空" : @"空"]);
     }
 }
 
@@ -2798,6 +2846,8 @@ static void ZPAppendSwapDiag(NSMutableString *s, UIView *bar) {
              gSwapIconSrc[i] == 2 ? @"头像" : gSwapIconSrc[i] == 1 ? @"字形" : @"未记录"];
     }
     [s appendString:@"\n"];
+    // v4.19 在树补帧：本进程在树翻态抓帧累计次数（明细看信号链日志）
+    [s appendFormat:@"  在树补帧: 次数=%ld\n", (long)gSwapInTreeFlipCnt];
     NSNumber *dc = objc_getAssociatedObject(bar, &kNavSwapDidSelKey);
     NSNumber *rc = objc_getAssociatedObject(bar, &kNavSwapRouteKey);
     [s appendFormat:@"  路由 didSelectItem回调=%lu 漏斗直调=%lu\n",
@@ -3492,7 +3542,7 @@ static void ZPSignalInitOnce(void) {
         NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
         fmt.dateFormat = @"yyyy-MM-dd HH:mm:ss";
         gSignalSessionMark = [[NSString alloc] initWithFormat:
-            @"===== zhplugin v4.18 进程启动 %@ pid=%d =====",
+            @"===== zhplugin v4.19 进程启动 %@ pid=%d =====",
             [fmt stringFromDate:[NSDate date]], (int)getpid()];
         [fmt release];
         dispatch_async(gSignalFileQueue, ^{ ZPSignalFileBoot(); });
