@@ -1,16 +1,36 @@
-// HPSelfDraw-v1.13.m — 喂数版（feed-only）：底层补丁路线的数据面（v125 戳版 + 主程序 4 字节 NOP 专用）
-// v1.13 增量（对 v1.12 的唯一改动：新增文末「重按刷新转发」一节 +
-//   HSDInstall 里一行调用；底栏喂数本体、图标 25x25、信息流间距节
-//   与 v1.12 逐字不变）：用户定版 v141 后反馈「停在首页再点一次首页
-//   tab，不再回顶 + 自动下拉刷新」。retap-recon 定案——该行为的判定
-//   在容器 hp_tabbar:didSelectedAt: 里（拿记录的上次序号与本次比对，
-//   相同且栏未隐藏时调 Presenter 的 checkRefreshSubViewController，
-//   0.4s 防抖后找到当前页调 beginRefreshing = 回顶 + MJRefresh 头
-//   刷新）；这条链原版的唯一调用者是自建栏 didClickedWithButton:，
-//   装配被 NOP 后再无人喊。本节给容器类挂一层 tabBar:didSelectItem:，
-//   原 IMP 先原样跑完，再以被点 item 的序号 + 已捕获的数据栏补调
-//   容器自己的 hp_tabbar:didSelectedAt:——之后跑的全是虎扑原函数，
-//   本节不重写任何刷新逻辑、不记自有状态；转发全程 fail-silent。
+// HPSelfDraw-v1.14.m — 喂数版（feed-only）：底层补丁路线的数据面（v125 戳版 + 主程序 4 字节 NOP 专用）
+// v1.14 增量（诊断版 DIAGNOSTIC，测试包 v143 专用、非定版；基底 =
+//   v1.12 逐字本体，v1.13 的中段转发整节不存在于本文件）：v142 真机
+//   「重按无任何反馈」，retap-recon/RECON-DIANPING.md 三方对照定案——
+//   点评/知乎的共同形态是「点选原样送进 App 自己的点击漏斗头、检测
+//   与刷新全在漏斗内部」，v1.13 恰恰跳过漏斗头、半路直调
+//   hp_tabbar:didSelectedAt:，且把从未上墙的孤儿栏作栏参传给 did 的
+//   [bar isHidden] 门（静态定案：门读的正是入参栏；记录序号 ivar
+//   初值 -1 保证冷启首按必哑；孤儿栏 hidden 的真机动态值静态不可
+//   判，为首要嫌疑）。本版改落点 + 带一位诊断，一次收口：
+//   ① 检测点不变（容器 tabBar:didSelectItem:，安装法沿 v1.13：签名
+//      校验 + class_addMethod 覆写/自有则换 IMP + 自 IMP 预检 +
+//      锁存后置）；
+//   ② 落点改调孤儿栏自己的漏斗头 -[HPUITabBar didClickedWithButton:]
+//      （入参 = 被点序号的按钮，tag 即序号），will/shoule/
+//      setSelectedIndex:/逐按钮 updateButton/did 按原版顺序全跑虎扑
+//      原函数；正常路径不再调 UITabBarController 的 orig IMP（漏斗
+//      内的 setSelectedIndex: 即原版的选中处理，再叠 orig 是双重处
+//      理）；orig 只作失败兜底——数据栏/按钮缺失、序号解不出或越
+//      界、漏斗选择子不存在时才调它，保证底栏永远不死（不对称是刻
+//      意的：orig 与漏斗二者只能跑一个，详见文末重按节）；
+//   ③ 漏斗调用前先读 gDataBar.hidden 记日志，再置 NO——孤儿栏永不
+//      进窗，该标记对它无视觉语义，置 NO 只是把原版「栏在岗可见」
+//      的状态前提还给它，解 did 的 isHidden 门。此处是本文件对基底
+//      硬禁区「不写 hidden」的唯一定点豁免，审计单独列明；
+//   ④ 诊断（一次性，下一版整体删除）：内存日志 HSDLog + 悬浮导出
+//      按钮→剪贴板（沿 v1.5/v1.10 图样），只记重按链（安装结果、
+//      每次 didSelectItem 的序号/hidden 前值/动作、updateButton 的
+//      漏斗后首达标注）与导出快照。禁区口径随之局部放开（仅本
+//      版）：内存日志累积、UIPasteboard（仅导出点按时写）、悬浮按
+//      钮；仍然无文件 I/O、无 NSLog、无新增定时器（导出按钮的在
+//      位维护借道既有启动序列步与回前台通知，沿 v1.10）。
+//   喂数本体、图标 25x25、间距节与 v1.12 逐字不变（diff 脚本核对）。
 // v1.12 增量（对 v1.11 的唯一改动：底栏图标再缩小一点，用户定版 v140
 //   后反馈图标略大）：填充时 item 图标目标尺寸 28x28pt → 25x25pt
 //   （HSDResize28 改 HSDResize25，普通图/选中图同口径）；标题、标题
@@ -131,6 +151,102 @@ static void HSDEnsureStart(void) {
 static double HSDElapsed(void) {
     HSDEnsureStart();
     return (double)(CFAbsoluteTimeGetCurrent() - gStartAbs);
+}
+
+#pragma mark - 诊断核心（v1.14 诊断版新增；沿 v1.5/v1.10 图样，下一版整体删除）
+// 内存日志（仅进程内累积，无文件 I/O、无 NSLog 镜像）+ 悬浮导出按钮
+// →剪贴板。本节只为重按链取证：HSDLog 的调用点全部落在文末「重按
+// 刷新」节、updateButton 捕获口的一行标注与本节自身（安装/导出）。
+// 导出按钮的在位维护借道既有启动序列步（HSDLaunchStep 内一呼）与回
+// 前台通知（HSDInstall 内注册一次），不新增任何定时器/周期调度。
+
+static NSMutableString *gLog = nil;          // 进程内单例，永不释放（MRC 下刻意）
+static long gSeq = 0;
+
+// 重按链仪表（本节与文末重按节共用）：updateButton 总命中数与「漏斗
+// 调用后首达」标注旗（漏斗调用前置位，updateButton 首达时消费并记
+// 一行——漏斗链是否真跑到逐按钮 updateButton 的直接证据）。
+static long gUpdateCalls = 0;
+static BOOL gFunnelNotePending = NO;
+
+static void HSDLog(NSString *fmt, ...) {
+    if (!gLog) gLog = [[NSMutableString alloc] init];
+    va_list ap; va_start(ap, fmt);
+    NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:ap];
+    va_end(ap);
+    @synchronized (gLog) {
+        [gLog appendFormat:@"[#%ld +%.2fs] %@\n", ++gSeq, HSDElapsed(), msg];
+    }
+    [msg release];
+}
+
+static UIWindow *HSDKeyWindow(void) {
+    UIWindow *kw = nil;
+    for (UIWindow *w in [UIApplication sharedApplication].windows) if (w.isKeyWindow) { kw = w; break; }
+    if (!kw) kw = [UIApplication sharedApplication].windows.lastObject;
+    return kw;
+}
+
+// 重按链状态快照（定义在文末「重按刷新」节；导出时先打一份最新版）。
+static void HSDRetapDiagDump(const char *why);
+
+#pragma mark - 导出按钮（唯一新增 UI，沿 v1.10 原样）
+
+@interface HPSDExportHandler : NSObject
+@property (nonatomic, assign) UIButton *btn;
+- (void)onExport:(UIButton *)sender;
+@end
+
+static HPSDExportHandler *gExportHandler = nil;
+
+@implementation HPSDExportHandler
+- (void)onExport:(UIButton *)sender {
+    HSDRetapDiagDump("export"); // 先把重按链最新状态打进日志再复制
+    NSString *full = nil;
+    @synchronized (gLog) { full = [gLog copy]; }
+    NSUInteger len = full.length;
+    if (len) [UIPasteboard generalPasteboard].string = full;
+    [full release];
+    [sender setTitle:@"已复制" forState:UIControlStateNormal];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [sender setTitle:@"导出" forState:UIControlStateNormal];
+    });
+    HSDLog(@"export button tapped: log copied to pasteboard (%lu chars)", (unsigned long)len);
+}
+@end
+
+// plain UIButton 直接挂 key window：不建覆盖窗口、不加全屏视图，按钮
+// 以外区域触摸与它无关。key window 变了就摘旧挂新，同一 window 里绝
+// 不重复加。（沿 v1.10）
+static void HSDEnsureExportButton(void) {
+    UIWindow *kw = HSDKeyWindow();
+    if (!kw) return;
+    if (!gExportHandler) gExportHandler = [[HPSDExportHandler alloc] init]; // 单例，永不释放
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        NSMutableArray *found = [NSMutableArray array];
+        for (UIView *v in w.subviews) if (v.tag == 0x48504558) [found addObject:v];
+        for (UIView *v in found) if (w != kw || v != found.firstObject) [v removeFromSuperview];
+    }
+    UIButton *btn = (UIButton *)[kw viewWithTag:0x48504558];
+    if (!btn) {
+        btn = [UIButton buttonWithType:UIButtonTypeCustom];
+        btn.tag = 0x48504558;
+        btn.frame = CGRectMake(kw.bounds.size.width - 50, kw.bounds.size.height * 0.45, 44, 44);
+        btn.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin |
+                               UIViewAutoresizingFlexibleTopMargin |
+                               UIViewAutoresizingFlexibleBottomMargin;
+        btn.backgroundColor = [UIColor colorWithWhite:0 alpha:0.45];
+        btn.layer.cornerRadius = 22;
+        btn.titleLabel.font = [UIFont systemFontOfSize:11];
+        [btn setTitle:@"导出" forState:UIControlStateNormal];
+        [btn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        [btn addTarget:gExportHandler action:@selector(onExport:) forControlEvents:UIControlEventTouchUpInside];
+        [kw addSubview:btn];
+        HSDLog(@"export button attached to window %p", (void *)kw);
+    }
+    gExportHandler.btn = btn;
+    [kw bringSubviewToFront:btn];
 }
 
 #pragma mark - 工具（HPFindClass / HPGetObj 与 v0.1 同款）
@@ -733,6 +849,13 @@ static BOOL gUpdateHookInstalled = NO;
 
 static void HSD_UpdateButton(id self, SEL _cmd, id btn, BOOL selected) {
     if (gOrigUpdateButton) ((void (*)(id, SEL, id, BOOL))gOrigUpdateButton)(self, _cmd, btn, selected);
+    // v1.14 诊断（仅计数与标注，行为与 v1.12 逐字不变）：漏斗调用后
+    // 首达的一次带 afterFunnel=1——漏斗链真跑到逐按钮 updateButton
+    // 的直接证据（见诊断核心节的 gFunnelNotePending）。
+    gUpdateCalls++;
+    HSDLog(@"UPDATE total=%ld btn=%p selected=%d afterFunnel=%d",
+           gUpdateCalls, (void *)btn, selected ? 1 : 0, gFunnelNotePending ? 1 : 0);
+    if (gFunnelNotePending) gFunnelNotePending = NO;
     HSDNoteDataBar(self, "update");
     HSDScheduleFill();
 }
@@ -784,6 +907,7 @@ static void HSDLaunchStep(void) {
     } @catch (NSException *e) {
         (void)e; // 静默（v1.2 无日志）
     }
+    HSDEnsureExportButton(); // v1.14 诊断：启动窗内顺带确保导出按钮在位（幂等，沿 v1.10）
     if (gLastFillSig || HSDElapsed() >= 30.0 || ++gLaunchSteps > 120) {
         gLaunchDone = YES; // 成功即停 / 到点自停：不再调度下一步
         return;
@@ -1017,89 +1141,152 @@ static void HSDInstallFeedGap(void) {
                                   (IMP)HSD_FeedGap_AvatarSetFrame, &gFeedGapAvatarSetFrameOrig, &gFeedGapAvatarHooked);
 }
 
-#pragma mark - 重按刷新转发（v1.13 新增；与喂数/间距两节独立）
-// RECON 定案（retap-recon/RECON.md，路线 1）：原版「停在当前 tab 再点
-// 一次 → 回顶 + 自动下拉刷新」的判定不在按钮点击处理里，而在容器
-// hp_tabbar:didSelectedAt:——它拿 ivar 里记录的上次序号与本次比对，
-// 相同且栏未隐藏时调 Presenter 的 checkRefreshSubViewController，
-// 后者（内含 0.4s 防抖）找到当前页调 beginRefreshing（首页列表页的
-// 实现 = 先回顶、再触发 MJRefresh 头刷新）。这条链在原版的唯一调用
-// 者是自建栏 didClickedWithButton:；装配被 NOP 后自建栏永不被触摸，
-// 三件套再无人喊——刷新逻辑一行没少，只是断在源头。
-// 本节做的唯一一件事：给容器类挂一层 tabBar:didSelectItem:——原 IMP
-// （UITabBarController 自己的选中处理）先原样跑完，再以「被点 item
-// 的序号 + 已捕获的数据栏 gDataBar」补调容器自己的
-// hp_tabbar:didSelectedAt:。补调之后跑的全是虎扑原函数（同序号比
-// 对、isHidden 门、0.4s 防抖、Presenter 遍历与刷新），本节不重写任
-// 何刷新逻辑、不记任何自有序号状态；且 did 本就应在每次用户选中时
-// 被调用，普通切 tab 时补调顺带把它的记录 ivar 与簿记同步回原设计
-// 的运行状态——状态机与原版同构。
-// 触发纯度：tabBar:didSelectItem: 是 UIKit 的用户点击入口，程序化
-// 切 tab 与深链跳转不经此路，不会误触发刷新（RECON 路线 1 口径）。
-// 安装口径（沿 feedgap 子视图 setFrame: 的加层法）：容器类自有此方
-// 法才换 IMP（RECON 容器 39 方法全表：未自有定义）；只有继承实现
-// 时给容器类 class_addMethod 加一层覆写、orig = 继承来的实现——绝
-// 不动 UITabBarController 父类方法表，其他 tab 控制器零影响。入口
-// 先查「方法已是本层 IMP」防自换自的递归陷阱；锁存只在全部成功后
-// 置位（沿 v1.4 卫生口径），HSDInstall 多次调用天然幂等。
-// 转发全程 fail-silent：原 IMP 永远先跑且不受转发影响；PATCH ABSENT
-// 守卫已锁存（补丁不在、原链自活）/ 数据栏未捕获 / item 为空或不在
-// 栏 items 内 / 序号越界 / 容器不响应 did 选择子——任一成立即静默
-// 跳过转发，不崩、不阻断选中、不半调。
-// 无递归：did 本体（RECON 全解码）只做比对、isHidden 检查、
-// Presenter 调用与簿记，绝不回调 tabBar:didSelectItem:；本层调原
-// IMP 走函数指针而非选择子自调，亦无自环。本节无日志、无定时器、
-// 无新增调度。
+#pragma mark - 重按刷新（v1.14 新增；漏斗重入 + 一位诊断；与喂数/间距两节独立）
+// RECON-DIANPING 定案（retap-recon/RECON-DIANPING.md）：三家同构——
+// 检测点都在「选择回调内比对已选状态」，刷新落点都是 App 现成函数；
+// 点评/知乎的共同形态是点选原样进 App 自己的点击漏斗头，检测与刷新
+// 全在漏斗内部。v1.13 的偏差是双的：入口靠外加覆写（递送未证）、落
+// 点跳过漏斗头直插中段 did、且传的栏参是语义已失效的孤儿栏。本节：
+// 检测点与安装法沿 v1.13 不变；落点改调孤儿栏的漏斗头
+// -[HPUITabBar didClickedWithButton:]（IMP 0x10201c63c），入参为被
+// 点序号的按钮（HSDSortedButtons 排序取 index，与填充同一枚举口
+// 径；按钮 tag 即序号，RECON 已证漏斗以 button.tag 取 index）。漏
+// 斗内部 will → shoule（容器实现恒真）→ [容器 setSelectedIndex:] →
+// 逐按钮 updateButtonWithButton:selected: → hp_tabbar:didSelectedAt:
+// （同序号比对 + isHidden 门 + 簿记回写）→ Presenter
+// checkRefreshSubViewController（0.4s 防抖）→ 当前页 beginRefreshing
+// （回顶 + MJRefresh 头刷新），全是虎扑原函数，本节一行刷新逻辑都
+// 不重写、不记任何自有序号状态。
+// orig 不对称（刻意）：正常路径不调 UITabBarController 的 orig
+// IMP——漏斗内的 setSelectedIndex: 就是原版的选中处理（原版里点选
+// 根本不经 didSelectItem 的 UIKit 递送，按钮 target-action 直进漏
+// 斗），再叠 orig 等于双重选中处理；知乎 v4.14 的成功形态同理（路
+// 由进漏斗即替代原点选处理，而非叠加）。orig 只作失败兜底：PATCH
+// ABSENT 锁存 / tabBar 或 item 为空 / 数据栏未捕获 / 序号解不出
+// （NSNotFound）或越界 / 按钮数不足 / 漏斗选择子不存在——任一成立
+// 即只跑 orig，保证一次点选永远有完整的 UIKit 选中处理、底栏绝不
+// 死。反之，若漏斗已被调用却异常中断，则不补 orig（半程状态上再
+// 叠一遍 UIKit 处理风险更大），只记日志。
+// hidden 归位：漏斗调用前先读 gDataBar.hidden 记日志，再置 NO。
+// did 的 isHidden 门读的正是入参栏（RECON 全解码定案：did 本体
+// 0x1025b3ed0 处以 bar 入参为接收者），而孤儿栏在新架构下 hidden
+// 无人维护、真机动态值静态不可判（v142 全哑的首要嫌疑）；孤儿栏
+// 永不进窗，hidden 对它没有视觉语义，置 NO 只是把原版「发出点选
+// 的栏在岗可见」这一状态前提还给它。此行是全文件唯一写 hidden 的
+// 地方（基底禁区的定点豁免，审计单独列明）；写的是数据栏，不是容
+// 器现任的系统栏。
+// PATCH-ABSENT 口径：守卫锁存 = 底层补丁不在、原版链（自建栏装配
+// + 它自己的按钮 target-action）自活——本层整体 inert：不调漏斗
+// （原链自己会喊），只把 orig 原样放行（等价于本层不存在），并记
+// 一行日志。注：锁存由填充本体置位，启动序列的填充尝试先于任何
+// 用户点选发生，时序上足够。
+// 无递归：漏斗全链（RECON 全解码）从不回调 tabBar:didSelectItem:；
+// 本层调 orig 走存储的函数指针、调漏斗走 msgSend 直调，均无选择
+// 子自调。安装口径沿 v1.13：容器自有此方法才换 IMP（RECON 容器方
+// 法全表：未自有定义，实际走加层）；只有继承实现时 class_addMethod
+// 加一层覆写、orig = 继承来的实现，绝不动 UITabBarController 父类
+// 方法表；签名校验（argc==4、两参皆对象、返回 void）全过才装；入
+// 口先查「方法已是本层 IMP」防自换自；锁存只在全部成功后置位，
+// HSDInstall 多次调用天然幂等。
+// 触发纯度：tabBar:didSelectItem: 是 UIKit 的用户点选入口，程序化
+// 切 tab/深链 selectTabTo: 不经此路；程序化切 tab 后容器记录序号
+// 仍可能差一次，下一次重按被 did 比对吞掉、再按自愈（与记录 ivar
+// -1 初值的冷启首按记账同理，RECON 口径）。
 
 static IMP gRetapOrig = NULL;
 static BOOL gRetapInstalled = NO;
+static long gFunnelCalls = 0;
+
+// 导出前/诊断读数：重按链当前状态一行打进日志。
+static void HSDRetapDiagDump(const char *why) {
+    HSDLog(@"RETAP-DIAG why=%s installed=%d orig=%p patchAbsent=%d dataBar=%p dataBarHidden=%d funnelCalls=%ld updateCalls=%ld",
+           why, gRetapInstalled ? 1 : 0, (void *)gRetapOrig, gPatchAbsent ? 1 : 0,
+           (void *)gDataBar, gDataBar ? (gDataBar.hidden ? 1 : 0) : -1,
+           gFunnelCalls, gUpdateCalls);
+}
 
 static void HSD_TabBar_DidSelectItem(id self, SEL _cmd, UITabBar *tabBar, UITabBarItem *item) {
-    // 原 IMP 先跑、原样：系统栏的选中处理（切 VC、重按弹栈等）一行不改。
-    if (gRetapOrig) ((void (*)(id, SEL, id, id))gRetapOrig)(self, _cmd, tabBar, item);
+    BOOL funnelCalled = NO;
+    BOOL funnelAttempted = NO;
+    const char *skip = NULL;
+    NSInteger index = NSNotFound;
     @try {
-        if (gPatchAbsent) return;   // 守卫锁存 = 补丁不在：原链自活，本层整体 inert
-        if (!tabBar || !item) return;
-        if (!gDataBar) return;      // 数据栏未捕获：无栏可传，跳过
-        // 序号取自被点 item 本身（RECON 口径：勿事后读控制器的当前
-        // 选中序号——重按时它不变、新选时原 IMP 后已更新，语义都不
-        // 是「被点的是哪个」）。
-        NSInteger index = NSNotFound;
-        NSArray *items = tabBar.items;
-        if (items) index = (NSInteger)[items indexOfObject:item];
-        if (index == NSNotFound) {
-            // 兜底：按各子 VC 的 tabBarItem 同一性比对。
-            NSArray *vcs = [(UITabBarController *)self viewControllers];
-            for (NSUInteger i = 0; i < vcs.count; i++) {
-                if (((UIViewController *)vcs[i]).tabBarItem == item) { index = (NSInteger)i; break; }
+        if (gPatchAbsent) {
+            skip = "patchAbsent-inert"; // 补丁不在、原链自活：本层只放行 orig
+        } else if (!tabBar || !item) {
+            skip = "nil-arg";
+        } else if (!gDataBar) {
+            skip = "no-data-bar";
+        } else {
+            // 序号取自被点 item 本身（勿事后读控制器当前选中序号：
+            // 重按时它不变、语义不是「被点的是哪个」，RECON 口径）。
+            NSArray *items = tabBar.items;
+            if (items) index = (NSInteger)[items indexOfObject:item];
+            if (index == NSNotFound) {
+                // 兜底：按各子 VC 的 tabBarItem 同一性比对。
+                NSArray *vcs = [(UITabBarController *)self viewControllers];
+                for (NSUInteger i = 0; i < vcs.count; i++) {
+                    if (((UIViewController *)vcs[i]).tabBarItem == item) { index = (NSInteger)i; break; }
+                }
+            }
+            if (index == NSNotFound) {
+                skip = "index-notfound";
+            } else if (items && index >= (NSInteger)items.count) {
+                skip = "index-oob";
+            } else {
+                NSArray *btns = HSDSortedButtons(gDataBar);
+                if (index >= (NSInteger)btns.count) {
+                    skip = "button-oob";
+                } else {
+                    UIView *button = (UIView *)btns[index];
+                    SEL funnelSel = NSSelectorFromString(@"didClickedWithButton:");
+                    if (![gDataBar respondsToSelector:funnelSel]) {
+                        skip = "funnel-absent";
+                    } else {
+                        BOOL hiddenPre = gDataBar.hidden;
+                        HSDLog(@"RETAP entry idx=%ld item=%p dataBar=%p hiddenPre=%d btn=%p btnTag=%ld btnCount=%lu -> FUNNEL didClickedWithButton:",
+                               (long)index, (void *)item, (void *)gDataBar, hiddenPre ? 1 : 0,
+                               (void *)button, (long)button.tag, (unsigned long)btns.count);
+                        gDataBar.hidden = NO; // 定点豁免：孤儿栏 hidden 归位，解 did 的 isHidden 门（见节头）
+                        gFunnelNotePending = YES;
+                        funnelAttempted = YES;
+                        ((void (*)(id, SEL, id))objc_msgSend)(gDataBar, funnelSel, button);
+                        funnelCalled = YES;
+                        gFunnelCalls++;
+                        HSDLog(@"RETAP idx=%ld funnel returned (funnelCalls=%ld)", (long)index, gFunnelCalls);
+                    }
+                }
             }
         }
-        if (index == NSNotFound) return;
-        if (items && index >= (NSInteger)items.count) return;
-        SEL didSel = sel_registerName("hp_tabbar:didSelectedAt:");
-        if (![self respondsToSelector:didSel]) return;
-        // 落点即容器自己的 did：三件套钩子在位时先经其捕获口（同栏
-        // 指针、指针未变即无副作用）再入虎扑原 IMP，不在位则直达原
-        // IMP——两种情况原逻辑都恰好跑一次。
-        ((void (*)(id, SEL, id, NSInteger))objc_msgSend)(self, didSel, gDataBar, index);
     } @catch (NSException *e) {
-        (void)e; // 静默：转发失败只等于这次重按没接上，选中已由原 IMP 完成
+        HSDLog(@"RETAP exception idx=%ld name=%@ reason=%@ funnelAttempted=%d",
+               (long)index, e.name, e.reason, funnelAttempted ? 1 : 0);
     }
+    if (funnelCalled) return;
+    if (funnelAttempted) {
+        // 漏斗已进入却未返回：半程状态上不叠 orig，只记日志（见节头）。
+        HSDLog(@"RETAP idx=%ld funnel attempted but did not return; NO orig fallback", (long)index);
+        return;
+    }
+    HSDLog(@"RETAP entry idx=%ld item=%p dataBar=%p action=fallback-orig reason=%s",
+           (long)index, (void *)item, (void *)gDataBar, skip ? skip : "?");
+    if (gRetapOrig) ((void (*)(id, SEL, id, id))gRetapOrig)(self, _cmd, tabBar, item);
 }
 
 static void HSDInstallRetap(void) {
     if (gRetapInstalled) return;
-    if (!gContainerCls) return;
+    if (!gContainerCls) { HSDLog(@"RETAP install: container class nil, deferred"); return; }
     SEL sel = @selector(tabBar:didSelectItem:);
     // 防自换自：方法若已是本层 IMP（重复安装的异常路径），orig 必然
     // 已在同流程里存好，直接锁存返回，绝不把自己当 orig 再换一次。
     Method dm = HSDDirectMethod(gContainerCls, sel);
     if (dm && method_getImplementation(dm) == (IMP)HSD_TabBar_DidSelectItem) {
         gRetapInstalled = YES;
+        HSDLog(@"RETAP install: already layered (self-IMP pre-check), orig=%p", (void *)gRetapOrig);
         return;
     }
     Method m = class_getInstanceMethod(gContainerCls, sel);
-    if (!m) return; // 继承链上无此方法：无从加层，静默放弃（转发永不发生）
+    if (!m) { HSDLog(@"RETAP install FAILED: no tabBar:didSelectItem: in hierarchy"); return; }
     unsigned argc = method_getNumberOfArguments(m);
     char *rt = method_copyReturnType(m);
     int a1 = -1, a2 = -1;
@@ -1107,23 +1294,27 @@ static void HSDInstallRetap(void) {
     if (argc >= 4) { char *t = method_copyArgumentType(m, 3); a2 = HSDClassifyType(t); free(t); }
     BOOL sigOK = (argc == 4 && a1 == 1 && a2 == 1 && rt && strcmp(rt, "v") == 0);
     if (rt) free(rt);
-    if (!sigOK) return;
+    if (!sigOK) { HSDLog(@"RETAP install FAILED: signature argc=%u a1=%d a2=%d", argc, a1, a2); return; }
     IMP orig = NULL;
+    const char *path = "?";
     if (dm) {
         // 容器自有定义：直接换 IMP，作用域仅限容器类自有方法表。
         orig = HSDSwap(gContainerCls, sel, (IMP)HSD_TabBar_DidSelectItem, 4, "retap");
-        if (!orig || orig == (IMP)HSD_TabBar_DidSelectItem) return;
+        path = "swap";
+        if (!orig || orig == (IMP)HSD_TabBar_DidSelectItem) { HSDLog(@"RETAP install FAILED: swap orig=%p", (void *)orig); return; }
     } else {
         // 只有继承实现（UITabBarController）：给容器类加一层覆写，
         // orig = 继承来的实现；父类方法表不动。
         orig = class_getMethodImplementation(gContainerCls, sel);
-        if (!orig) return;
+        if (!orig) { HSDLog(@"RETAP install FAILED: no inherited impl"); return; }
         const char *types = method_getTypeEncoding(m);
         if (!types) types = "v@:@@";
-        if (!class_addMethod(gContainerCls, sel, (IMP)HSD_TabBar_DidSelectItem, types)) return;
+        if (!class_addMethod(gContainerCls, sel, (IMP)HSD_TabBar_DidSelectItem, types)) { HSDLog(@"RETAP install FAILED: class_addMethod"); return; }
+        path = "addMethod";
     }
     gRetapOrig = orig;
     gRetapInstalled = YES; // 锁存最后置位：任一环失败可被后续 HSDInstall 重试
+    HSDLog(@"RETAP install OK path=%s orig=%p container=%@", path, (void *)orig, NSStringFromClass(gContainerCls));
 }
 
 #pragma mark - 安装
@@ -1136,9 +1327,17 @@ static void HSDInstall(void) {
     if (!gSwiftBtnCls) gSwiftBtnCls = HPFindClass(@"_TtC4HPUI16HPUITabBarButton", @"HPUITabBarButton", @[]);
     if (!gContainerCls) gContainerCls = HPFindClass(@"HPContainerTabBarViewController", @"HPContainerTabBarViewController", @[]);
     if (gContainerCls) HSDInstallTrio();
-    if (gContainerCls) HSDInstallRetap(); // v1.13 新增：重按刷新转发（独立一节，幂等；须在类解析后）
+    if (gContainerCls) HSDInstallRetap(); // v1.14 新增：重按刷新漏斗重入（独立一节，幂等；须在类解析后）
     if (gSwiftBarCls) HSDInstallUpdateHook();
     HSDInstallFeedGap(); // v1.3 新增 / v1.8 多点钉帧 / v1.11 守卫修正+五类：信息流头像间距修正（独立一节，幂等）
+    // v1.14 诊断：回前台时重挂导出按钮（key window 可能已换），沿 v1.10。
+    static BOOL sExportObsAdded = NO;
+    if (!sExportObsAdded) {
+        sExportObsAdded = YES;
+        [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification
+            object:nil queue:[NSOperationQueue mainQueue]
+            usingBlock:^(NSNotification *note) { (void)note; HSDEnsureExportButton(); }];
+    }
     if (!gInstalled && gSwiftBarCls && gContainerCls) gInstalled = YES;
 }
 
@@ -1147,6 +1346,7 @@ static void HSDInstall(void) {
 @implementation HPSDLoader
 + (void)load {
     HSDEnsureStart();
+    HSDLog(@"HPSelfDraw-v1.14 DIAGNOSTIC +load (v1.12 base + retap funnel re-entry; test build, NOT a final)");
     HSDInstall();
     // 主队列起来后走有界启动序列（约 30 秒自停、首填成功即停，见 HSDLaunchStep）；
     // +1.5s / +3.5s 两次单发补装钩与 v1.1 同（均为单发、非周期调度）。
@@ -1154,6 +1354,6 @@ static void HSDInstall(void) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ HSDInstall(); });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.5 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{ HSDInstall(); });
+                   dispatch_get_main_queue(), ^{ HSDInstall(); HSDEnsureExportButton(); });
 }
 @end
