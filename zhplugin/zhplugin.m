@@ -1034,6 +1034,41 @@
 //     入口双影子、在树补帧、换装、横幅·气泡各段、
 //     纯黑、设置全未动）。
 //     回滚 = v4.26。
+//   v4.28（2026-12-26，用户拍板版：v4.27 基线 + 原生
+//     栏去掉看山/消息两 tab，只留首页/我的）：
+//     用户原话「把底部的看山，和消息两个tab，去掉
+//     吧」，范围就这一项。编号用 2026-12-26 v4.26
+//     诊断逐 tab 实读定案值（槽位序 [首页 0, 看山
+//     14, 消息 9, 我的 5]）。
+//     ①组装层滤除：ZPSwapSyncInner 逐 model 循环内，
+//     ident==14（看山）/ident==9（消息）不建 item、
+//     不入 titles/imgNs/imgSs/badges/dotStates/
+//     dotColors/dotLog/sig 任何并行数组，两组数组与
+//     原生 items 严格同序同长；本函数尾部存入
+//     kNavModelsKey 的改为滤后数组（keptModels），
+//     路由 handler 按原生栏下标取 model 的对齐不
+//     变。被滤 tab 无 item 视图时不作硬失败判决
+//     （其余 tab 维持原判）。重建条件/保险丝计数/
+//     重建循环三处计数口径由全量 n 改滤后 fn。
+//     ②选中映射走滤后下标：数据面选中者是保留 tab
+//     时 sel = 其滤后位；选中者是被滤 tab（用户经
+//     推送/深链等入口落到看山/消息页）时 selDropped
+//     置位——原生栏 selectedItem 钉 nil（不选中任
+//     何项）、不写 kNavSelKey、不走路由 1 秒优先
+//     （防全序下标跨界误读），不切页、不高亮错
+//     位。原栏仍是全量数据源（controller.tabBar
+//     零写延续）、看山/消息页面本身与编程式入口
+//     不动，用户仍可经推送等入口到达那两页、只是
+//     底栏无其槽位且无选中项。
+//     ③红点：ident==9 屏蔽行与逐 tab 日志原样保留
+//     （消息已被组装层滤除、自然不触发，不删）；
+//     dotLog 下标与取图来源 gSwapIconSrc 下标改按
+//     滤后位记，与红点覆盖点/诊断「取图来源」行
+//     的原生栏下标同序。
+//     创作动作项（ident==8）在 ZHNavModels 的既有
+//     滤除保持原样；入口保险丝锚点检查（0/5 在全
+//     量 models 上判）未动。
+//     回滚 = v4.27。
 //// 纯黑背景口径（本轮静态定案，详见 PATCH_NOTES v3 段）：
 //   知乎颜色总发色点是 ZHThemeManage（ZHCoreTheme）：
 //     +colorWithName:ignoreNight: 先把名字经 performSelector 解析成 ZHColorModel 单例
@@ -2722,27 +2757,48 @@ static NSInteger ZPSwapSyncInner(UIView *bar, NSArray *models) {
     NSMutableArray *badges = [NSMutableArray array];
     NSMutableArray *dotStates = [NSMutableArray array];
     NSMutableArray *dotColors = [NSMutableArray array];
+    NSMutableArray *keptModels = [NSMutableArray array]; // v4.28：滤后 model 数组（与原生 items 严格同序，尾部存 kNavModelsKey 供路由按下标取 model 对齐）
     NSMutableString *dotLog = [NSMutableString string]; // v4.24：红点逐下标诊断基串（尾段 h= 由 ZPSwapSyncDots 续写）
     UIFont *fontN = nil, *fontS = nil;
     UIColor *colN = nil, *colS = nil;
     NSInteger sel = -1;
+    BOOL selDropped = NO; // v4.28：当前选中 tab 是被滤掉的看山/消息（原生栏应不选中任何项）
     NSMutableString *sig = [NSMutableString stringWithFormat:@"dark=%d|", dark ? 1 : 0];
     for (NSInteger i = 0; i < n; i++) {
         id model = models[i];
         NSInteger ident = ZHModelIdentifier(model);
+        // v4.28：看山（14）/消息（9）在组装层滤除（用户
+        // 拍板去掉这两 tab）——不建 item、不入任何并行
+        // 数组；仅借其选中态判 selDropped（当前 tab 是
+        // 这两页时原生栏不选中任何项）。编号为
+        // 2026-12-26 v4.26 诊断逐 tab 实读定案值（槽位
+        // 序 [首页 0, 看山 14, 消息 9, 我的 5]）。
+        BOOL dropTab = (ident == 14 || ident == 9);
         UIView *item = ZHNavItemViewForModel(bar, model);
-        if (!item) { ZPSwapNoteFailReason(bar, @"item 视图取不到"); return ZPResHardFail; }
+        if (!item) {
+            if (dropTab) { // 被滤 tab 无视图不作硬失败判决，只记选中态
+                if (ZHGetBool(model, @"selected", NO)) selDropped = YES;
+                continue;
+            }
+            ZPSwapNoteFailReason(bar, @"item 视图取不到"); return ZPResHardFail;
+        }
         ZHNavSyncMadeItem(bar, item);
         BOOL isSel = ZHGetBool(item, @"themeSelected", NO) ||
                      ZHGetBool(model, @"selected", NO);
-        if (isSel && sel < 0) sel = i;
+        if (isSel) {
+            if (dropTab) selDropped = YES;
+            else if (sel < 0) sel = (NSInteger)titles.count; // 滤后下标（本项追加前 = 其滤后位）
+        }
+        if (dropTab) continue;
+        [keptModels addObject:model];
+        NSInteger fi = (NSInteger)titles.count; // 本项滤后下标（并行数组追加前）
         UILabel *lab = (UILabel *)ZHGetObj(item, @"titleLable");
         NSString *title = [lab isKindOfClass:[UILabel class]] ? lab.text : nil;
         if (isSel) { if (!fontS) { fontS = lab.font; colS = lab.textColor; } }
         else       { if (!fontN) { fontN = lab.font; colN = lab.textColor; } }
         BOOL avatar = NO;
         UIImage *cur = ZHItemIcon(item, &avatar, NULL); // v4.14：换装不再回读 srcTint（同 v4.12 颜色修）
-        if (i < 16) gSwapIconSrc[i] = avatar ? 2 : 1; // v4.18：取图来源记录（诊断「取图来源」行读它）
+        if (fi < 16) gSwapIconSrc[fi] = avatar ? 2 : 1; // v4.18：取图来源记录（诊断「取图来源」行读它）；v4.28：下标改滤后位、与原生栏 items 同序
         NSMutableDictionary *fc = ZPSwapFrameCacheEntry(ident);
         if (cur) fc[isSel ? @"imgS" : @"imgN"] = cur;
         fc[@"avatar"] = @(avatar);
@@ -2792,7 +2848,7 @@ static NSInteger ZPSwapSyncInner(UIView *bar, NSArray *models) {
         [badges addObject:badge ?: [NSNull null]];
         [dotStates addObject:@(dotShown)];
         [dotLog appendFormat:@"[%ld:ident=%ld raw=%d badge=%d fin=%d]",
-         (long)i, (long)ident, dotRaw ? 1 : 0, dotBadgeFlag ? 1 : 0, dotShown ? 1 : 0]; // v4.24 诊断（纯旁路，不参与任何判定）
+         (long)fi, (long)ident, dotRaw ? 1 : 0, dotBadgeFlag ? 1 : 0, dotShown ? 1 : 0]; // v4.24 诊断（纯旁路，不参与任何判定）；v4.28：下标改滤后位、与 dotStates/覆盖点同序
         [dotColors addObject:dotColor ?: [NSNull null]];
         [sig appendFormat:@"%ld:%p:%@:%@;", (long)ident, (void *)cur,
          title ?: @"", badge ?: @""];
@@ -2803,6 +2859,7 @@ static NSInteger ZPSwapSyncInner(UIView *bar, NSArray *models) {
     if (!fontS) fontS = fontN;
     [sig appendFormat:@"|%p|%p|%p|%p",
      (void *)fontN, (void *)colN, (void *)fontS, (void *)colS];
+    NSInteger fn = (NSInteger)titles.count; // v4.28：滤后 item 数（titles/imgNs/imgSs/badges/dotStates/dotColors/keptModels 同长）；其后计数口径一律用 fn、不用全量 n
 
     // 取/建原生栏：只建一次、associated RETAIN 持有；转正口
     // 径与探针正相反——可交互（不写 userInteractionEnabled，
@@ -2875,9 +2932,9 @@ static NSInteger ZPSwapSyncInner(UIView *bar, NSArray *models) {
     // 一律直建在原生栏身上（虎扑 v0.9 教训：不靠任何控制器
     // 侧同步）。
     NSString *lastSig = objc_getAssociatedObject(bar, &kNavProbeSigKey);
-    if (![sig isEqualToString:lastSig] || nb.items.count != (NSUInteger)n) {
+    if (![sig isEqualToString:lastSig] || nb.items.count != (NSUInteger)fn) {
         NSMutableArray *items = [NSMutableArray array];
-        for (NSInteger i = 0; i < n; i++) {
+        for (NSInteger i = 0; i < fn; i++) {
             UITabBarItem *ti = [[UITabBarItem alloc] initWithTitle:titles[i]
                 image:([imgNs[i] isKindOfClass:[UIImage class]] ? imgNs[i] : nil)
                 selectedImage:([imgSs[i] isKindOfClass:[UIImage class]] ? imgSs[i] : nil)];
@@ -2905,9 +2962,9 @@ static NSInteger ZPSwapSyncInner(UIView *bar, NSArray *models) {
         objc_setAssociatedObject(bar, &kNavProbeSigKey, sig,
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    // 保险丝数据判据：整表重建后原生 items 数必须与 models
-    // 一致（只认数据、不看 frame/形态）。
-    if ((NSInteger)nb.items.count != n) {
+    // 保险丝数据判据：整表重建后原生 items 数必须与滤后
+    // models 数一致（只认数据、不看 frame/形态）。
+    if ((NSInteger)nb.items.count != fn) {
         ZPSwapNoteFailReason(bar, @"重建后 items 数与 models 不符");
         return ZPResHardFail;
     }
@@ -2941,20 +2998,30 @@ static NSInteger ZPSwapSyncInner(UIView *bar, NSArray *models) {
                                            : UIUserInterfaceStyleLight;
     if (nb.overrideUserInterfaceStyle != wantStyle)
         nb.overrideUserInterfaceStyle = wantStyle;
-    if (gNavLastRouted >= 0 && gNavLastRouted < n &&
-        [NSDate timeIntervalSinceReferenceDate] - gNavLastRouteAt < 1.0)
-        sel = gNavLastRouted; // 用户刚路由 1 秒内优先（防换图/themeSelected 滞后打回，自建胶囊口径平移）
-    if (sel < 0) {
-        NSNumber *ls = objc_getAssociatedObject(bar, &kNavSelKey);
-        sel = ls ? ls.integerValue : 0;
+    // v4.28：选中映射走滤后下标。当前 tab 是被滤的看山/
+    // 消息（selDropped）时不选中任何项——selectedItem 钉
+    // nil（UITabBar 该属性可空、赋 nil 即取消选中），不
+    // 写 kNavSelKey（保留上轮保留槽位值，胶囊兜底的数
+    // 据面扫描自会纠正）、不采信路由 1 秒优先（防全序
+    // 下标跨界误读），不切页、不高亮错位。
+    if (selDropped) {
+        if (nb.selectedItem) nb.selectedItem = nil;
+    } else {
+        if (gNavLastRouted >= 0 && gNavLastRouted < fn &&
+            [NSDate timeIntervalSinceReferenceDate] - gNavLastRouteAt < 1.0)
+            sel = gNavLastRouted; // 用户刚路由 1 秒内优先（防换图/themeSelected 滞后打回，自建胶囊口径平移）
+        if (sel < 0) {
+            NSNumber *ls = objc_getAssociatedObject(bar, &kNavSelKey);
+            sel = ls ? ls.integerValue : 0;
+        }
+        if (sel < 0 || sel >= fn) sel = 0;
+        objc_setAssociatedObject(bar, &kNavSelKey, @(sel),
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (nb.items.count == (NSUInteger)fn &&
+            nb.selectedItem != nb.items[sel])
+            nb.selectedItem = nb.items[sel];
     }
-    if (sel < 0 || sel >= n) sel = 0;
-    objc_setAssociatedObject(bar, &kNavSelKey, @(sel),
-                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (nb.items.count == (NSUInteger)n &&
-        nb.selectedItem != nb.items[sel])
-        nb.selectedItem = nb.items[sel];
-    objc_setAssociatedObject(bar, &kNavModelsKey, models,
+    objc_setAssociatedObject(bar, &kNavModelsKey, keptModels,
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (!ZHNavSlotsIdentified(bar))
         objc_setAssociatedObject(bar, &kNavIdentifiedKey, @YES,
@@ -3905,7 +3972,7 @@ static void ZPSignalInitOnce(void) {
         NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
         fmt.dateFormat = @"yyyy-MM-dd HH:mm:ss";
         gSignalSessionMark = [[NSString alloc] initWithFormat:
-            @"===== zhplugin v4.27 进程启动 %@ pid=%d =====",
+            @"===== zhplugin v4.28 进程启动 %@ pid=%d =====",
             [fmt stringFromDate:[NSDate date]], (int)getpid()];
         [fmt release];
         dispatch_async(gSignalFileQueue, ^{ ZPSignalFileBoot(); });
