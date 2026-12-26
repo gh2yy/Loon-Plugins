@@ -869,6 +869,31 @@
 //     其余与 v4.22 逐字一致（换装/消息红点/在树补帧/
 //     横幅·气泡·胶囊各段/纯黑/设置全未动）。
 //     回滚 = v4.22。
+//   v4.24（2026-12-26，诊断增量版：v4.23 基线 + 红点逐
+//     tab 诊断日志）：v4.20 起对 ident 4（消息）做红点
+//     源头屏蔽，但真机截图（2026-12-26 13:41）显示消息
+//     槽红点仍在；源码级审计已定案——红点管线无误
+//     （dotStates 全局唯一写入点、屏蔽行在已发布二进
+//     制中在位且位置正确、截图红点像素实测即覆盖点本
+//     人），唯一解释是消息 model 的运行时 identifier
+//     ≠ 4（静态推的 4 从未被真机证过；运行时日志里出
+//     现过的 ident 只有 0 与 5）。本版只加日志查真编
+//     号、不改屏蔽逻辑（ident==4 那行原样保留）：
+//     ①ZPSwapSyncInner 逐 model 循环内拼逐下标诊断
+//     串 [i:ident=N raw=R badge=B fin=F]（raw = 回落
+//     redDotShown 之后、badge 抑制与 ident 抑制之前
+//     的原始点状态；badge = badgeText 是否非空；fin =
+//     写入 dotStates 的最终值），存原生栏 associated
+//     （kNavSwapDotDiagKey，与上轮不同才更新）；
+//     ②ZPSwapSyncDots 在 ZPSwapApplyDotVisibility 置
+//     hidden 后，把每点 hidden 实值以 h=[…] 并入同
+//     一字符串尾部（闭环 want→hidden）；③诊断「红
+//     点」行改为逐下标输出该串（读不到回落旧格式），
+//     锚定/应显/在屏/总数统计保留。日志代码纯旁路记
+//     录，不改变任何 dotShown/want/hidden 的计算与
+//     时序。其余与 v4.23 逐字一致（换装/在树补帧/
+//     搜索滤段+记录/语音否决/AI 胶囊容器层清理/各拦
+//     截段/纯黑/设置全未动）。回滚 = v4.23。
 //
 //// 纯黑背景口径（本轮静态定案，详见 PATCH_NOTES v3 段）：
 //   知乎颜色总发色点是 ZHThemeManage（ZHCoreTheme）：
@@ -955,6 +980,7 @@ static char kNavSwapDotWantKey;// 单只红点的应显标记（NSNumber，挂�
 static char kNavSwapDidSelKey; // 原生栏 didSelectItem 回调计数（NSNumber，v4.7，诊断用）
 static char kNavSwapRouteKey;  // 漏斗直调计数（NSNumber，v4.7，诊断用）
 static char kNavSwapDotModeKey;// 红点锚定模式（NSString：实帧/分数回落，RETAIN，v4.7，诊断用）
+static char kNavSwapDotDiagKey;// 红点逐下标诊断串（NSString，挂原生栏上，RETAIN，v4.24，诊断用）
 static char kNavHideAtKey;     // 原栏最近一次 setHidden:YES 写入时刻（NSNumber/NSDate 参考时刻，v4.9 对账判据）
 static char kNavShowAtKey;     // 原栏最近一次 setHidden:NO 写入时刻（NSNumber/NSDate 参考时刻，v4.9 对账判据）
 static char kNavReconSchedKey; // 对账排队计数（NSNumber，v4.9，诊断用）
@@ -2506,6 +2532,30 @@ static void ZPSwapSyncDots(UIView *bar, UITabBar *nativeBar,
                              realFrame ? @"实帧" : (parent ? @"分数回落" : @"未定位"),
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     ZPSwapApplyDotVisibility(bar);
+    // v4.24：每点置后 hidden 实值并入诊断串尾部（h=[…]，
+    // 与下标同序），闭环 want→hidden；基串本轮已由
+    // ZPSwapSyncInner 存入原生栏，整串与现存不同才更新。
+    {
+        NSString *cur = objc_getAssociatedObject(nativeBar, &kNavSwapDotDiagKey);
+        if (cur) {
+            NSString *base = cur;
+            NSRange hR = [cur rangeOfString:@" h=["];
+            if (hR.location != NSNotFound)
+                base = [cur substringToIndex:hR.location];
+            NSMutableString *full = [NSMutableString stringWithString:base];
+            [full appendString:@" h=["];
+            BOOL first = YES;
+            for (UIView *d in dots) {
+                if (!first) [full appendString:@","];
+                first = NO;
+                [full appendFormat:@"%d", d.hidden ? 1 : 0];
+            }
+            [full appendString:@"]"];
+            if (![full isEqualToString:cur])
+                objc_setAssociatedObject(nativeBar, &kNavSwapDotDiagKey, full,
+                                         OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+    }
 }
 
 // 换装同步主体（状态已置构建中后调用）。失败分两级：槽位未
@@ -2533,6 +2583,7 @@ static NSInteger ZPSwapSyncInner(UIView *bar, NSArray *models) {
     NSMutableArray *badges = [NSMutableArray array];
     NSMutableArray *dotStates = [NSMutableArray array];
     NSMutableArray *dotColors = [NSMutableArray array];
+    NSMutableString *dotLog = [NSMutableString string]; // v4.24：红点逐下标诊断基串（尾段 h= 由 ZPSwapSyncDots 续写）
     UIFont *fontN = nil, *fontS = nil;
     UIColor *colN = nil, *colS = nil;
     NSInteger sel = -1;
@@ -2581,6 +2632,8 @@ static NSInteger ZPSwapSyncInner(UIView *bar, NSArray *models) {
         } else {
             dotShown = ZHGetBool(model, @"redDotShown", NO);
         }
+        BOOL dotRaw = dotShown; // v4.24 诊断：回落后的原始点状态（badge/ident 两道抑制之前）
+        BOOL dotBadgeFlag = [badgeText isKindOfClass:[NSString class]] && badgeText.length > 0; // v4.24 诊断：badgeText 是否非空
         if (badge) dotShown = NO;
         // v4.20：消息 tab（ident 4）红点源头屏蔽（用户要
         // 求，硬屏蔽、无开关）——在此强制 NO、dotStates
@@ -2592,6 +2645,8 @@ static NSInteger ZPSwapSyncInner(UIView *bar, NSArray *models) {
         [imgSs addObject:imgS ?: [NSNull null]];
         [badges addObject:badge ?: [NSNull null]];
         [dotStates addObject:@(dotShown)];
+        [dotLog appendFormat:@"[%ld:ident=%ld raw=%d badge=%d fin=%d]",
+         (long)i, (long)ident, dotRaw ? 1 : 0, dotBadgeFlag ? 1 : 0, dotShown ? 1 : 0]; // v4.24 诊断（纯旁路，不参与任何判定）
         [dotColors addObject:dotColor ?: [NSNull null]];
         [sig appendFormat:@"%ld:%p:%@:%@;", (long)ident, (void *)cur,
          title ?: @"", badge ?: @""];
@@ -2616,6 +2671,22 @@ static NSInteger ZPSwapSyncInner(UIView *bar, NSArray *models) {
         objc_setAssociatedObject(bar, &kNavProbeKey, nb,
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [nb release];
+    }
+    // v4.24：红点逐下标诊断基串存原生栏——与上轮所存的基
+    // 串（剥掉 ZPSwapSyncDots 续写的 h= 尾段）比对、不同
+    // 才更新，避免无谓写入；尾段每轮由 ZPSwapSyncDots 在
+    // 置 hidden 后续写（基串本轮先行存入、时序在其之前）。
+    {
+        NSString *oldDotLog = objc_getAssociatedObject(nb, &kNavSwapDotDiagKey);
+        NSString *oldBase = oldDotLog;
+        if (oldDotLog) {
+            NSRange hR = [oldDotLog rangeOfString:@" h=["];
+            if (hR.location != NSNotFound)
+                oldBase = [oldDotLog substringToIndex:hR.location];
+        }
+        if (![dotLog isEqualToString:oldBase])
+            objc_setAssociatedObject(nb, &kNavSwapDotDiagKey, dotLog,
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     if (nb.superview != parent) { // 入树/被外部移除后重挂：回原槽位
         NSUInteger at = idxN ? idxN.unsignedIntegerValue : parent.subviews.count;
@@ -3007,8 +3078,17 @@ static void ZPAppendSwapDiag(NSMutableString *s, UIView *bar) {
         if (w && w.boolValue) wantN++;
         if (!d.hidden && d.superview) visN++;
     }
-    [s appendFormat:@"  红点 锚定=%@ 应显=%ld 在屏=%ld 总数=%lu\n",
-         dotMode ?: @"-", (long)wantN, (long)visN, (unsigned long)dots.count];
+    // v4.24：红点行改逐下标输出诊断串（ident/raw/badge/
+    // fin + h= 尾段）；读不到回落旧格式一行。锚定/应显/
+    // 在屏/总数统计口径不变、同行保留。
+    NSString *dotDiag = nb ? objc_getAssociatedObject(nb, &kNavSwapDotDiagKey) : nil;
+    if (dotDiag) {
+        [s appendFormat:@"  红点 %@ 锚定=%@ 应显=%ld 在屏=%ld 总数=%lu\n",
+             dotDiag, dotMode ?: @"-", (long)wantN, (long)visN, (unsigned long)dots.count];
+    } else {
+        [s appendFormat:@"  红点 锚定=%@ 应显=%ld 在屏=%ld 总数=%lu\n",
+             dotMode ?: @"-", (long)wantN, (long)visN, (unsigned long)dots.count];
+    }
     [s appendString:@"  item 视图帧（类名含 TabBarItem）:\n"];
     ZPSwapDumpItemViews(nb, s, 2);
     [s appendString:@"  原生栏子树:\n"];
@@ -3679,7 +3759,7 @@ static void ZPSignalInitOnce(void) {
         NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
         fmt.dateFormat = @"yyyy-MM-dd HH:mm:ss";
         gSignalSessionMark = [[NSString alloc] initWithFormat:
-            @"===== zhplugin v4.23 进程启动 %@ pid=%d =====",
+            @"===== zhplugin v4.24 进程启动 %@ pid=%d =====",
             [fmt stringFromDate:[NSDate date]], (int)getpid()];
         [fmt release];
         dispatch_async(gSignalFileQueue, ^{ ZPSignalFileBoot(); });
