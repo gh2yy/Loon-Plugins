@@ -149,9 +149,9 @@ static void DCDGDumpView(UIView *v, UIView *root, int depth, NSMutableString *ou
         [extra appendFormat:@" <AMThinItem index=%ld selected=%d title=%@>",
             (long)DCDGGetInt(v, @"index", -1), DCDGGetBool(v, @"selected", NO), DCDGGetObj(v, @"title")];
     }
-    [out appendFormat:@"%@%@%@ f=%@ hidden=%d a=%.2f bg=%@ gestures=%lu%@\n", ind, mark, cls,
+    [out appendFormat:@"%@%@%@ f=%@ hidden=%d a=%.2f bg=%@ gestures=%lu uiEnabled=%d%@\n", ind, mark, cls,
         DCDGFrameDesc(f), v.hidden, v.alpha, DCDGColorDesc(v.backgroundColor),
-        (unsigned long)v.gestureRecognizers.count, extra];
+        (unsigned long)v.gestureRecognizers.count, v.userInteractionEnabled, extra];
     // 手势：类名 + target/action（KVC 私有结构，@try 包住，挖不到记原始）
     for (UIGestureRecognizer *gr in v.gestureRecognizers) {
         NSMutableString *gd = [NSMutableString stringWithFormat:@"%@  gesture %@ enabled=%d", ind, NSStringFromClass([gr class]), gr.enabled];
@@ -331,6 +331,21 @@ static void DCDGDumpAll(NSString *reason) {
         DCDGCollectViews(bar, NSClassFromString(@"UITabBarButton"), sysBtns);
         DCDGLog(@"BAR _UITabBarItemPlatterView=%lu UITabBarButton=%lu",
             (unsigned long)platters.count, (unsigned long)sysBtns.count);
+        // 命中测试（只读查询）：每个 thin item 中心点最终命中谁——决定点击漏斗走系统按钮还是 item 本体
+        if (tis) {
+            NSUInteger hi = 0;
+            for (id item in tis) {
+                UIView *iv = (UIView *)item;
+                if ([iv isKindOfClass:[UIView class]] && iv.superview) {
+                    CGPoint c = [bar convertPoint:CGPointMake(CGRectGetMidX(iv.bounds), CGRectGetMidY(iv.bounds)) fromView:iv];
+                    UIView *hit = nil;
+                    @try { hit = [bar hitTest:c withEvent:nil]; } @catch (NSException *e) { }
+                    DCDGLog(@"  hitTest thinItem[%lu] center=(%.0f,%.0f) -> %@%s", (unsigned long)hi, c.x, c.y,
+                            NSStringFromClass([hit class]), hit == iv ? " (item itself)" : "");
+                }
+                hi++;
+            }
+        }
         NSMutableString *tree = [NSMutableString string];
         int lines = 0;
         DCDGDumpView(bar, bar, 0, tree, &lines);
