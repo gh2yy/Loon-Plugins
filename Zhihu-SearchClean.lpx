@@ -1,0 +1,18 @@
+#!name = 知乎搜索精简 v1
+#!desc = 改写知乎搜索综合结果（search_v3，t=general）：去掉顶部的问答式直答卡（ai_zhida 占位元素）与结果流中的「相关搜索」段（relevant_query 元素），两项各自可关、默认全开。删除后其余结果 index 自动重排、引用平移，分页不受影响；AI 搜索页签（t=ai_zhida）等其他结果不处理。需开启 MitM（*.zhihu.com 已在现行配置内）。
+#!author = Muse
+#!date = 2026-12-27
+#!tag = 知乎,搜索,直答卡,相关搜索
+
+# 修改日志：
+# - 2026-12-27 Muse：首版。依据当日 capture624 抓包实证（search_v3 记录 id 131214，样本已存档）：t=general 首屏 data[20] 中 ai_zhida ×1（data[0]，直答卡占位，正文走独立 ai_ingress 接口、摘占位即摘挂载位）、relevant_query ×2（data[2]/data[11]，「相关搜索」段，自包含元素）；顶层无 total/count，paging 为服务端 offset URL、删元素不影响翻页。脚本按元素顶层 type 摘除两类元素，其余元素 index 从 0 重排，顶层 item_in_view 的 index 引用按摘除数平移、指向被删元素的引用丢弃；解析失败或结构不符一律原样放行。本地以真实样本模拟三项验证全过：双开 20→17（余 hot_timing×1+search_result×15+zvideo×1，两段目标词条全文消失，index 连续、引用平移正确）、只关相关搜索时 relevant_query 保留而 ai_zhida 仍删、t=ai_zhida 的 URL 原样放行。待用户真机验证直答卡是否随占位摘除消失（session 拉取由卡挂载触发为时序推断、因果未实证）。
+
+[Argument]
+RemoveZhida = switch,true,tag=去掉直答卡,desc=删除搜索综合结果顶部的问答式直答卡（ai_zhida 占位元素）
+RemoveRelevant = switch,true,tag=去掉相关搜索,desc=删除搜索结果流中的「相关搜索」段（relevant_query 元素，首屏与分页均处理）
+
+[Script]
+http-response ^https:\/\/api\.zhihu\.com\/search_v3\? script-path=https://raw.githubusercontent.com/gh2yy/Loon-Plugins/main/zhihu-search.js?v=1, requires-body=true, tag=知乎-搜索去直答与相关搜索, argument=[{RemoveZhida},{RemoveRelevant}]
+
+[Mitm]
+hostname = api.zhihu.com
