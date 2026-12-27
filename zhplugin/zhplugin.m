@@ -1069,6 +1069,47 @@
 //     滤除保持原样；入口保险丝锚点检查（0/5 在全
 //     量 models 上判）未动。
 //     回滚 = v4.27。
+//   v4.29（2026-12-27，用户要求版：v4.28 基线 + 去掉
+//     回答页正文下方、评论区之前的「相关圈子」卡）：
+//     RECON 定案（work/recon-v429.md 目标 2）：卡片
+//     Model = ShortContainerFeature 的 RingSCCard-
+//     Model（cardIdentifier 返回 RingSCCardCellID、
+//     pin 变体 RingPinSCCardCellID）；业务卡不走回答
+//     页顶层 objectsForListAdapter: 数组，而是经插入
+//     漏斗进第一节节点流——顶层数组按类过滤盖不住
+//     这张卡，不走那条路。
+//     钩子点选收敛点（两个候选点均已从二进制核准类
+//     型编码）：
+//       · 对外漏斗 -[ZHShortContainerProviderAPIImpl
+//         insertClass:model:cardIdentifier:position:]
+//         @0x1036947b8，类型 v56@0:8#16@24@32{...=qq}40
+//         ——反汇编实证为纯转发：保留参数后原样调管理
+//         器 insert（调用点 0x10369480c 一带）、释放后
+//         返回，无前置注册、无后处理、void 无返回值。
+//       · 收敛点 -[SCFThirdBusinessCardManager
+//         insert:model:cardIdentifier:position:]
+//         @0x10363c15c，类型同上（v56@0:8#16@24@32
+//         {...=qq}40，void 返回）。调用方全量 xref：
+//         除 Provider 转发外，另有 SCF 模块内
+//         ShortContainerLoginPromptSectionController
+//         的直调点（0x103694754）——只钩 Provider 会漏
+//         模块内直调，故钩管理器这一层。管理器的
+//         internalInsert: 仅被 internalRegister::: 调
+//         用（注册链），与内容卡插入链无交集，不钩。
+//     否决规则：cardIdentifier 等于 RingSCCard-
+//     CellID / RingPinSCCardCellID，或 model 为
+//     RingSCCardModel 实例 → 不调 orig、不插入，节
+//     点不进列表、IGListKit 自然收拢无空白；其余业
+//     务卡（广告/专栏等同漏斗卡片）原样透传。跳过
+//     orig 对调用方无副作用：方法 void、Provider
+//     转发层不依赖插入结果、管理器 remove: 对未插
+//     入标识本即字典空删。诊断新增「横幅拦截
+//     （v4.29 相关圈子卡）」子块：管理器类/钩子安
+//     装状态 + 否决计数 + 最近否决标识。
+//     其余与 v4.28 逐字一致（两 tab、滤段、语音、
+//     在树补帧、红点、横幅·气泡各段、纯黑、设置
+//     全未动）。
+//     回滚 = v4.28。
 //// 纯黑背景口径（本轮静态定案，详见 PATCH_NOTES v3 段）：
 //   知乎颜色总发色点是 ZHThemeManage（ZHCoreTheme）：
 //     +colorWithName:ignoreNight: 先把名字经 performSelector 解析成 ZHColorModel 单例
@@ -3972,7 +4013,7 @@ static void ZPSignalInitOnce(void) {
         NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
         fmt.dateFormat = @"yyyy-MM-dd HH:mm:ss";
         gSignalSessionMark = [[NSString alloc] initWithFormat:
-            @"===== zhplugin v4.28 进程启动 %@ pid=%d =====",
+            @"===== zhplugin v4.29 进程启动 %@ pid=%d =====",
             [fmt stringFromDate:[NSDate date]], (int)getpid()];
         [fmt release];
         dispatch_async(gSignalFileQueue, ^{ ZPSignalFileBoot(); });
@@ -4929,6 +4970,104 @@ static void ZPInstallSearchCleanupHooks(void) {
           gSearchSegHookInstalled, gVoiceEntryShadowOk, gVoiceEntrySetHiddenShadowOk);
 }
 
+// ==================== v4.29 相关圈子卡拦截 ====================
+// 定案见文件头 v4.29 段与 work/recon-v429.md 目标 2：回答页
+// 「相关圈子」卡（ShortContainerFeature 的 RingSCCard 家族）
+// 经业务卡插入漏斗进第一节节点流，顶层 objectsForListAdapter:
+// 数组过滤盖不住。本段在收敛点 -[SCFThirdBusinessCardManager
+// insert:model:cardIdentifier:position:] 处否决 Ring 卡：不调
+// orig、不插入，节点根本不进列表、无空白残留；其余业务卡原样
+// 透传。两个候选点均已从二进制核准类型编码（均为
+// v56@0:8#16@24@32{ZHShortContainerNodeInsertPosition=qq}40、
+// void 返回）：
+//   · 管理器 insert: @0x10363c15c——收敛点：对外漏斗
+//     ZHShortContainerProviderAPIImpl insertClass:...（@0x1036947b8，
+//     反汇编实证为纯转发、无前置/后置动作）在 0x10369480c 一带
+//     调它，SCF 模块内另有直调点（0x103694754），只钩 Provider
+//     会漏，故钩管理器；
+//   · 管理器自有方法表内实现（类表实测），ZHSwap 只改自有实现、
+//     不污染父类；跳过 orig 对调用方无副作用（void、转发层不依
+//     赖插入结果、remove: 对未插入标识为空删）。
+// position 参数为 16 字节结构体 {qq}（两个 int64），按 AAPCS64
+// 经 x5/x6 传入，替换实现以同构结构体形参接收、透传 orig 时
+// 原样递交。
+typedef struct { long long first; long long second; } ZPNodeInsertPosition;
+
+static IMP gOrigRingCardInsert = NULL;
+static BOOL gRingCardInstalled = NO;        // 本段自有一次守卫（防 ZHSwap 自换）
+static BOOL gRingCardMgrClassFound = NO;
+static BOOL gRingCardHookInstalled = NO;
+static NSUInteger gRingCardBlockCount = 0;   // 否决计数（诊断读）
+static NSString *gRingCardLastId = nil;      // 最近一次否决的 cardIdentifier（RETAIN 持有）
+static Class gRingCardModelCls = Nil;        // RingSCCardModel 懒解析缓存
+
+// 否决判定：标识命中两 ID 之一，或 model 为 RingSCCardModel
+// 实例，任一成立即否决。model 类懒解析（首次判定才找，找不到
+// 只靠标识判定、不拖累其余业务卡透传）。
+static BOOL ZPIsRingCard(id model, id cardIdentifier) {
+    if ([cardIdentifier isKindOfClass:[NSString class]]) {
+        if ([(NSString *)cardIdentifier isEqualToString:@"RingSCCardCellID"] ||
+            [(NSString *)cardIdentifier isEqualToString:@"RingPinSCCardCellID"])
+            return YES;
+    }
+    if (model) {
+        if (!gRingCardModelCls) {
+            gRingCardModelCls = ZPFindModuleClass(
+                @[@"ShortContainerFeature.RingSCCardModel",
+                  @"_TtC21ShortContainerFeature15RingSCCardModel"],
+                @"RingSCCardModel");
+        }
+        if (gRingCardModelCls && [model isKindOfClass:gRingCardModelCls])
+            return YES;
+    }
+    return NO;
+}
+
+static void ZP_RingCard_insert(id self, SEL _cmd, Class cardCls, id model,
+                               id cardIdentifier, ZPNodeInsertPosition position) {
+    if (ZPIsRingCard(model, cardIdentifier)) {
+        gRingCardBlockCount++;
+        [gRingCardLastId release];
+        gRingCardLastId = [[NSString stringWithFormat:@"%@",
+                            [cardIdentifier isKindOfClass:[NSString class]]
+                                ? (NSString *)cardIdentifier : @"(model命中)"] retain];
+        ZPSignalLog([NSString stringWithFormat:@"相关圈子卡否决: 第 %lu 次 id=%@ model=%@",
+                     (unsigned long)gRingCardBlockCount,
+                     [cardIdentifier isKindOfClass:[NSString class]]
+                         ? (NSString *)cardIdentifier : @"(nil)",
+                     model ? (NSStringFromClass([model class]) ?: @"(nil)") : @"(nil)"]);
+        return; // 不调 orig、不插入
+    }
+    if (gOrigRingCardInsert) {
+        ((void (*)(id, SEL, Class, id, id, ZPNodeInsertPosition))gOrigRingCardInsert)
+            (self, _cmd, cardCls, model, cardIdentifier, position);
+    }
+}
+
+// v4.29 安装（由 ZPInstallBannerHooks 在 v4.21 点之后调用，随
+// 段4 在 +load 安装）：管理器类缺失/ZHSwap 失败只跳过本段、记
+// 日志，不拖累其余段；本段自带一次守卫，防 ZPInstallBannerHooks
+// 异常重入时 ZHSwap 把本段钩子自换成 orig（IMP 去重）。
+static void ZPInstallRingCardHooks(void) {
+    if (gRingCardInstalled) return;
+    gRingCardInstalled = YES;
+    Class mgrCls = ZPFindModuleClass(
+        @[@"ShortContainerFeature.SCFThirdBusinessCardManager",
+          @"_TtC21ShortContainerFeature27SCFThirdBusinessCardManager"],
+        @"SCFThirdBusinessCardManager");
+    if (!mgrCls) {
+        NSLog(@"[zhplugin] install ring card(v4.29): SCFThirdBusinessCardManager missing, skip");
+        return;
+    }
+    gRingCardMgrClassFound = YES;
+    gOrigRingCardInsert = ZHSwap(mgrCls, @selector(insert:model:cardIdentifier:position:),
+                                 (IMP)ZP_RingCard_insert);
+    gRingCardHookInstalled = (gOrigRingCardInsert != NULL);
+    if (!gRingCardHookInstalled)
+        NSLog(@"[zhplugin] install ring card(v4.29): insert:model:cardIdentifier:position: swap failed");
+    NSLog(@"[zhplugin] install ring card(v4.29): mgrClass=1 hook=%d", gRingCardHookInstalled);
+}
+
 static void ZPAppendBannerDiag(NSMutableString *s) {
     [s appendFormat:@"横幅拦截（v3.10）: 已装=%@\n", gBannerHookInstalled ? @"YES" : @"NO"];
     if (!gBannerBlockCounts || gBannerBlockCounts.count == 0) {
@@ -4997,6 +5136,15 @@ static void ZPAppendBannerDiag(NSMutableString *s) {
         if (lastElems.length > 600) lastElems = [lastElems substringToIndex:600];
         [s appendFormat:@"  最近段数组元素: %@\n", lastElems];
     }
+    // v4.29 子块：回答页相关圈子卡（RingSCCard）插入漏斗
+    // 否决——管理器类/钩子安装状态 + 否决计数 + 最近否决标
+    // 识。位置同 v4.21 子块的理由：在 v3.12 子块之前，避其
+    // 无记录 return 截断（v3.12 的 return 本身保持不动）。
+    [s appendFormat:@"横幅拦截（v4.29 相关圈子卡）: 管理器类已找到=%@ 漏斗点已装=%@\n",
+     gRingCardMgrClassFound ? @"YES" : @"NO", gRingCardHookInstalled ? @"YES" : @"NO"];
+    [s appendFormat:@"  否决插入（RingSCCardCellID/RingPinSCCardCellID） = %lu\n",
+     (unsigned long)gRingCardBlockCount];
+    [s appendFormat:@"  最近否决标识: %@\n", gRingCardLastId ?: @"（尚无否决）"];
     // v3.12 子块：直答冷启气泡入口（ZHZhidaTab
     // tryShowColdStartBubble）单独计数，与 FloatNotice 两表分开。
     [s appendFormat:@"横幅拦截（v3.12 直答冷启气泡）: 已装=%@\n", gBanner312Installed ? @"YES" : @"NO"];
@@ -5098,6 +5246,10 @@ static void ZPInstallBannerHooks(void) {
     // ---- v4.21 新增点：搜索落地页删段（独立安装函数，状态
     // 自记，不并入上面 ok/total 口径；与玻璃开关无关、常开）----
     ZPInstallSearchCleanupHooks();
+    // ---- v4.29 新增点：相关圈子卡插入漏斗否决（独立安装函
+    // 数，状态自记，不并入上面 ok/total 口径；与玻璃开关无
+    // 关、常开）----
+    ZPInstallRingCardHooks();
     gBannerHookInstalled = (ok > 0);
     NSLog(@"[zhplugin] install segment banner: swapped %d/%d installed=%d v311 %d/%d v312=%d",
           ok, total, gBannerHookInstalled, gBanner311Ok, gBanner311Total, gBanner312Installed);
