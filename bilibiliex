@@ -1,0 +1,80 @@
+#!name = bilibiliEx
+#!desc = bilibiliEx！by nekosayax
+#!author = nekosayax
+#!homepage = https://github.com/nekosayax/bilibiliEx
+#!icon = https://raw.githubusercontent.com/nekosayax/bilibiliEx/main/icon/bilibili.png
+#!loon_version = 3.5.1(988)
+#!date = 2026-12-29
+#!tag = ツキユキサヤ
+
+[Argument]
+过滤推荐页视频流 = switch,true,tag=过滤推荐页视频流
+过滤推荐页竖屏视频 = switch,true,tag=过滤推荐页竖屏视频
+隐藏直播页顶部轮播图 = switch,true,tag=隐藏直播页顶部轮播图
+直播强制最高画质 = switch,true,tag=直播强制最高画质
+隐藏搜索页热搜 = switch,true,tag=隐藏搜索页热搜
+隐藏搜索框热词 = switch,true,tag=隐藏搜索框热词
+隐藏搜索页搜索发现 = switch,true,tag=隐藏搜索页搜索发现
+隐藏搜索结果页游戏推广 = switch,true,tag=隐藏搜索结果页游戏推广
+隐藏搜索结果页相关搜索 = switch,true,tag=隐藏搜索结果页相关搜索
+隐藏播放结束页广告 = switch,true,tag=隐藏播放结束页广告
+隐藏交互式弹幕 = switch,true,tag=隐藏交互式弹幕
+隐藏关注页热门话题 = switch,true,tag=隐藏关注页热门话题
+隐藏关注页最常访问 = switch,true,tag=隐藏关注页最常访问
+关注页最常访问仅显示直播 = switch,false,tag=关注页最常访问仅显示直播
+隐藏我的页创作中心 = switch,true,tag=隐藏我的页创作中心
+隐藏我的页开通会员 = switch,true,tag=隐藏我的页开通会员
+解锁付费个性装扮 = switch,true,tag=解锁付费个性装扮
+CDN优化 = switch,true,tag=CDN优化
+CDN主机名 = select,"0 阿里云 mirrorali","1 阿里云 mirroralib","2 阿里云 mirroralio1","3 阿里云 mirroraliov（海外）","4 腾讯云 mirrorcos","5 腾讯云 mirrorcosb","6 腾讯云 mirrorcoso1","7 腾讯云 mirrorcosov（海外）","8 华为云 mirrorhw","9 华为云 mirrorhwo1","10 华为云 mirror08c","11 华为云 mirrorhwov（海外）",type=string,tag=CDN主机名
+
+[Rule]
+DEST-PORT,4480,REJECT-NO-DROP
+DEST-PORT,4483,REJECT-NO-DROP
+DEST-PORT,9102,REJECT-NO-DROP
+
+[Rewrite]
+response if ${url} ~= /^https:\/\/(grpc|app)\.bili(bili\.com|api\.(net|com))\/bilibili\.app\.interface\.v1\.Teenagers\/ModeStatus$/ then response.body.mock("plain", "AAAAABMKEQgCEgl0ZWVuYWdlcnMgAioA", 200, true) | response.header.set("content-type", "application/grpc") | response.header.set("grpc-status", "0")
+response if ${url} ~= /^https?:\/\/(grpc|app)\.bili(bili\.com|api\.(net|com))\/bilibili\.app\.viewunite\.v1\.View\/PlayPause$/ then response.body.mock("plain", "AAAAAAA=", 200, true) | response.header.set("Content-Type", "application/grpc") | response.header.set("grpc-status", "0")
+response if ${url} ~= /^https?:\/\/api\.bili(bili\.com|api\.net)\/x\/vip\/ads\/materials\?/ then response.body.mock("json", `{"code":-404,"message":"-404","ttl":1,"data":null}`, 200) | response.header.set("content-type", "application/json")
+response if ${url} ~= /^https?:\/\/app\.bili(bili\.com|api\.(net|com))\/x\/v2\/splash\/list\?/ then response.body.mock("json", `{"code":0,"message":"OK","ttl":1,"data":{"max_time":0,"min_interval":31536000,"pull_interval":31536000,"keep_ids":[],"show":[],"list":[{}],"splash_request_id":""}}`, 200) | response.header.set("content-type", "application/json")
+response if ${url} ~= /^https?:\/\/manga\.bilibili\.com\/twirp\/comic\.v\d\.Comic\/Flash(\?|$)/ then response.body.mock("json", `{}`, 200) | response.header.set("content-type", "application/json")
+response if ${url} ~= /^https?:\/\/manga\.bilibili\.com\/twirp\/comic\.v\d\.Comic\/ListFlash(\?|$)/ then response.body.mock("json", `{}`, 200) | response.header.set("content-type", "application/json")
+response if ${url} ~= /^https?:\/\/api\.live\.bilibili\.com\/xlive\/e-commerce-interface\/v1\/ecommerce-user\/get_shopping_info\?/ then response.body.mock("json", `{}`, 200) | response.header.set("content-type", "application/json")
+response if ${url} ~= /^https:\/\/api\.bilibili\.com\/pgc\/activity\/deliver\/material\/receive\?/ then response.body.mock("json", `{"code":0,"data":{"closeType":"close_win","container":[],"showTime":""},"message":"success"}`, 200) | response.header.set("content-type", "application/json")
+response if ${url} ~= /^https?:\/\/app\.bili(bili\.com|api\.(net|com))\/x\/v2\/splash\/(show|event\/list2)(\?|$)/ then response.json.jq("if (.data|type)==\"object\" then (if (.data|has(\"account\")) then .data.account=null else . end) | (if (.data|has(\"event_list\")) then .data.event_list=[] else . end) | (if (.data|has(\"preload\")) then .data.preload=null else . end) | (if (.data|has(\"show\")) then .data.show=null else . end) | if (.data|has(\"max_time\")) then .data.max_time=0 else . end | if (.data|has(\"min_interval\")) then .data.min_interval=31536000 else . end | if (.data|has(\"pull_interval\")) then .data.pull_interval=31536000 else . end else . end")
+response if ${url} ~= /^https?:\/\/app\.bili(bili\.com|api\.(net|com))\/x\/v2\/splash\/brand\/list(\?|$)/ then response.json.jq("if (.data|type)==\"object\" then (if (.data|has(\"account\")) then .data.account=null else . end) | (if (.data|has(\"event_list\")) then .data.event_list=[] else . end) | (if (.data|has(\"preload\")) then .data.preload=null else . end) | (if (.data|has(\"show\")) then .data.show=null else . end) | if (.data|has(\"max_time\")) then .data.max_time=0 else . end | if (.data|has(\"min_interval\")) then .data.min_interval=31536000 else . end | if (.data|has(\"pull_interval\")) then .data.pull_interval=31536000 else . end | if (.data.list|type)==\"array\" then .data.list=[] else . end else . end")
+response if ${url} ~= /^https?:\/\/api\.bili(bili\.com|api\.net)\/x\/web-interface\/wbi\/index\/top\/feed\/rcmd\?/ then response.json.jq("if (.data.item|type)==\"array\" then .data.item|=map(select(type!=\"object\" or .goto!=\"ad\")) else . end")
+response if ${url} ~= /^https?:\/\/api\.bili(bili\.com|api\.net)\/pgc\/page\/(bangumi|cinema\/tab\?)/ then response.json.jq("if (.result.modules|type)==\"array\" then .result.modules|=map(if type==\"object\" and (.style|type)==\"string\" and (.items|type)==\"array\" then if (.style|startswith(\"banner\")) then .items|=map(select((.link|type)==\"string\" and (.link|contains(\"play\")))) elif (.style|startswith(\"function\")) then .items|=map(select((.blink|type)==\"string\" and (.blink|startswith(\"bilibili\")))) elif ((.module_id as $id|[241,1283,1284,1441]|index($id)) or (.style|startswith(\"tip\"))) then .items=[] else . end else . end) else . end")
+response if ${url} ~= /^https?:\/\/api\.live\.bilibili\.com\/xlive\/app-room\/v1\/index\/getInfoByRoom(\?|$)/ then response.json.jq("if (.data|type)==\"object\" then (if (.data|has(\"activity_banner_info\")) then .data.activity_banner_info=null else . end) | (if (.data|has(\"big_card_info\")) then .data.big_card_info=null else . end) | (if (.data|has(\"function_card\")) then .data.function_card=null else . end) | (if (.data|has(\"progress_for_widget\")) then .data.progress_for_widget=null else . end) | if (.data|has(\"shopping_info\")) then .data.shopping_info=null else . end | if (.data.new_tab_info|type)==\"object\" then (if (.data.new_tab_info.outer_list|type)==\"array\" then .data.new_tab_info.outer_list|=map(select(type!=\"object\" or .biz_id!=33)) else . end) | (if (.data.new_tab_info.candidate_list|type)==\"array\" then .data.new_tab_info.candidate_list|=map(select(type!=\"object\" or (.biz_id!=33 and .biz_id!=36 and .biz_id!=162 and .biz_id!=186))) else . end) | (if (.data.new_tab_info.v2_outer_list|type)==\"array\" then .data.new_tab_info.v2_outer_list|=map(if (type==\"object\" and (.indices|type)==\"array\") then .indices|=map(select(.!=33 and .!=36 and .!=162 and .!=186)) else . end) else . end) else . end else . end")
+response if ${url} ~= /^https?:\/\/api\.live\.bilibili\.com\/xlive\/app-room\/v1\/index\/getInfoByUser(\?|$)/ then response.json.jq("if (.data|type)==\"object\" then (if (.data|has(\"play_together_info\")) then .data.play_together_info=null else . end) | (if (.data|has(\"play_together_info_v2\")) then .data.play_together_info_v2=null else . end) | (if (.data|has(\"function_card\")) then .data.function_card=null else . end) else . end")
+response if ${url} ~= /^https?:\/\/app\.bili(bili\.com|api\.(net|com))\/x\/v2\/feed\/index\/relate\/story(\?|$)/ then response.json.jq("if (.data.items|type)==\"array\" then .data.items|=map(select(type==\"object\" and ((.card_type|type)!=\"string\" or (.card_type|startswith(\"cm_\")|not)) and ((.card_goto|type)!=\"string\" or (.card_goto|startswith(\"ad_\")|not)) and .goto!=\"ad\" and (.is_ad!=true and .is_ad!=1 and .is_ad!=\"1\") and (.card_goto as $g|[\"vertical_ad_av\",\"vertical_ad_picture\",\"vertical_ad_live\",\"vertical_pgc\"]|index($g)|not))) else . end")
+response if ${url} ~= /^https?:\/\/api\.live\.bilibili\.com\/xlive\/app-interface\/v2\/room\/recList(\?|$)/ then response.json.jq("def explicit: .==true or .==1 or .==\"1\"; def livead: if type!=\"object\" then false else ((.is_ad|explicit) or (.show_ad_icon|explicit) or (.ad_transparent_content|if type==\"string\" then test(\"\\\\S\") elif type==\"object\" or type==\"array\" then length>0 else .==true or (type==\"number\" and .!=0) end)) end; if (.data.list|type)==\"array\" then .data.list|=map(select(livead|not)) else . end")
+
+[Script]
+response if ${url} ~= /^https?:\/\/(grpc|app)\.bili(bili\.com|api\.(net|com))\/bilibili\.app\.(view\.v1\.View\/(View|TFInfo|RelatesFeed|PlayerRelates|ViewProgress)|viewunite\.v1\.View\/(View|RelatesFeed|AIRelateAsync|ViewProgress)|playerunite\.v1\.Player\/PlayViewUnite)$/ then script("https://raw.githubusercontent.com/nekosayax/bilibiliEx/main/scripts/loon/response.js", {${CDN优化}, ${CDN主机名}, ${解锁付费个性装扮}}) with tag="bilibili-view", requires_body=true, binary_body_mode=true
+response if ${url} ~= /^https?:\/\/(grpc|app)\.bili(bili\.com|api\.(net|com))\/bilibili\.app\.dynamic\.v2\.Dynamic\/Dyn(All|Video)(Personal)?$/ then script("https://raw.githubusercontent.com/nekosayax/bilibiliEx/main/scripts/loon/response.js", {${CDN优化}, ${CDN主机名}, ${隐藏关注页热门话题}, ${隐藏关注页最常访问}, ${关注页最常访问仅显示直播}}) with tag="bilibili-dynamic", requires_body=true, binary_body_mode=true
+response if ${url} ~= /^https?:\/\/(grpc|app)\.bili(bili\.com|api\.(net|com))\/bilibili\.app\.interface\.v1\.History\/CursorV2$/ then script("https://raw.githubusercontent.com/nekosayax/bilibiliEx/main/scripts/loon/response.js", {${CDN优化}, ${CDN主机名}}) with tag="bilibili-history", requires_body=true, binary_body_mode=true
+response if ${url} ~= /^https?:\/\/(grpc|app)\.bili(bili\.com|api\.(net|com))\/bilibili\.app\.show\.v1\.Popular\/Index$/ then script("https://raw.githubusercontent.com/nekosayax/bilibiliEx/main/scripts/loon/response.js", {${CDN优化}, ${CDN主机名}}) with tag="bilibili-popular", requires_body=true, binary_body_mode=true
+response if ${url} ~= /^https?:\/\/(grpc|app)\.bili(bili\.com|api\.(net|com))\/bilibili\.app\.playurl\.v1\.PlayURL\/PlayView$/ then script("https://raw.githubusercontent.com/nekosayax/bilibiliEx/main/scripts/loon/response.js", {${CDN优化}, ${CDN主机名}}) with tag="bilibili-playurl", requires_body=true, binary_body_mode=true
+response if ${url} ~= /^https?:\/\/(grpc|app)\.bili(bili\.com|api\.(net|com))\/bilibili\.polymer\.app\.search\.v1\.Search\/SearchAll$/ then script("https://raw.githubusercontent.com/nekosayax/bilibiliEx/main/scripts/loon/response.js", {${CDN优化}, ${CDN主机名}, ${隐藏搜索结果页游戏推广}, ${隐藏搜索结果页相关搜索}}) with tag="bilibili-search", requires_body=true, binary_body_mode=true
+response if ${url} ~= /^https:\/\/(grpc|app)\.bili(bili\.com|api\.(net|com))\/bilibili\.community\.service\.dm\.v1\.DM\/DmView$/ then script("https://raw.githubusercontent.com/nekosayax/bilibiliEx/main/scripts/loon/response.js", {${隐藏交互式弹幕}}) with tag="bilibili-dm", requires_body=true, binary_body_mode=true
+response if ${url} ~= /^https:\/\/(grpc|app)\.bili(bili\.com|api\.(net|com))\/bilibili\.main\.community\.reply\.v1\.Reply\/(MainList|DetailList|ReplyInfo)$/ then script("https://raw.githubusercontent.com/nekosayax/bilibiliEx/main/scripts/loon/response.js") with tag="bilibili-reply", requires_body=true, binary_body_mode=true
+response if ${url} ~= /^https:\/\/(grpc|app)\.bili(bili\.com|api\.(net|com))\/bilibili\.main\.community\.reply\.v2\.Reply\/SubjectDescription$/ then script("https://raw.githubusercontent.com/nekosayax/bilibiliEx/main/scripts/loon/response.js") with tag="bilibili-reply-editor", requires_body=true, binary_body_mode=true
+response if ${url} ~= /^https:\/\/(grpc|app)\.bili(bili\.com|api\.(net|com))\/bilibili\.pgc\.gateway\.player\.v2\.PlayURL\/PlayView$/ then script("https://raw.githubusercontent.com/nekosayax/bilibiliEx/main/scripts/loon/response.js") with tag="bilibili-pgc-playurl", requires_body=true, binary_body_mode=true
+
+response if ${url} ~= /^https?:\/\/api\.vc\.bilibili\.com\/topic_svr\/v1\/topic_svr(\?|$)/ then script("https://raw.githubusercontent.com/nekosayax/bilibiliEx/main/scripts/loon/response.js", {${隐藏关注页热门话题}}) with tag="bilibili-topic", requires_body=true
+response if ${url} ~= /^https?:\/\/api\.vc\.bilibili\.com\/dynamic_svr\/v1\/dynamic_svr\/mix_uplist(\?|$)/ then script("https://raw.githubusercontent.com/nekosayax/bilibiliEx/main/scripts/loon/response.js", {${隐藏关注页最常访问}, ${关注页最常访问仅显示直播}}) with tag="bilibili-uplist", requires_body=true
+response if ${url} ~= /^https?:\/\/app\.bili(bili\.com|api\.(net|com))\/x\/resource\/show\/skin(\?|$)/ then script("https://raw.githubusercontent.com/nekosayax/bilibiliEx/main/scripts/loon/response.js", {${解锁付费个性装扮}}) with tag="bilibili-skin", requires_body=true
+response if ${url} ~= /^https?:\/\/app\.bili(bili\.com|api\.(net|com))\/x\/resource\/show\/tab\/v2\?/ then script("https://raw.githubusercontent.com/nekosayax/bilibiliEx/main/scripts/loon/response.js") with tag="bilibili-tab", requires_body=true
+response if ${url} ~= /^https?:\/\/app\.bili(bili\.com|api\.(net|com))\/x\/v2\/account\/mine\?/ then script("https://raw.githubusercontent.com/nekosayax/bilibiliEx/main/scripts/loon/response.js", {${隐藏我的页创作中心}, ${隐藏我的页开通会员}, ${解锁付费个性装扮}}) with tag="bilibili-mine", requires_body=true
+response if ${url} ~= /^https?:\/\/app\.bili(bili\.com|api\.(net|com))\/x\/v2\/search\/square(\?|$)/ then script("https://raw.githubusercontent.com/nekosayax/bilibiliEx/main/scripts/loon/response.js", {${隐藏搜索页热搜}, ${隐藏搜索页搜索发现}}) with tag="bilibili-search-square", requires_body=true
+request if ${url} ~= /^(https:\/\/(grpc\.biliapi\.net|app\.biliapi\.net|app\.bilibili\.com|app\.biliapi\.com)\/bilibili\.app\.interface\.v1\.Search\/DefaultWords$|https?:\/\/api\.vc\.bilibili\.com\/search_svr\/v\d+\/Search\/recommend_words(\?|$))/ then script("https://raw.githubusercontent.com/nekosayax/bilibiliEx/main/scripts/loon/request.js", {${隐藏搜索框热词}}) with tag="bilibili-search-words-req"
+response if ${url} ~= /^https?:\/\/api\.live\.bili(bili\.com|api\.net)\/xlive\/app-interface\/v2\/index\/feed(\?|$)/ then script("https://raw.githubusercontent.com/nekosayax/bilibiliEx/main/scripts/loon/response.js", {${隐藏直播页顶部轮播图}}) with tag="bilibili-live-feed", requires_body=true
+request if ${url} ~= /^https?:\/\/api\.live\.bili(bili\.com|api\.net)\/xlive\/app-room\/v2\/index\/getRoomPlayInfo(\?|$)/ then script("https://raw.githubusercontent.com/nekosayax/bilibiliEx/main/scripts/loon/request.js", {${直播强制最高画质}}) with tag="bilibili-live-quality-req"
+response if ${url} ~= /^https?:\/\/app\.bili(bili\.com|api\.(net|com))\/x\/v2\/feed\/index(\/story)?(\?|$)/ then script("https://raw.githubusercontent.com/nekosayax/bilibiliEx/main/scripts/loon/response.js", {${CDN优化}, ${CDN主机名}, ${过滤推荐页视频流}, ${过滤推荐页竖屏视频}}) with tag="bilibili-feed", requires_body=true
+request if ${url} ~= /^https?:\/\/(grpc|app)\.bili(bili\.com|api\.(net|com))\/bilibili\.app\.viewunite\.v1\.View\/ViewEndPage$/ then script("https://raw.githubusercontent.com/nekosayax/bilibiliEx/main/scripts/loon/request.js", {${隐藏播放结束页广告}}) with tag="bilibili-view-end-req"
+request if ${url} ~= /^https?:\/\/app\.bili(bili\.com|api\.(net|com))\/bilibiliEx\// then script("https://raw.githubusercontent.com/nekosayax/bilibiliEx/main/scripts/loon/settings.js", {${隐藏交互式弹幕}, ${隐藏关注页热门话题}, ${隐藏关注页最常访问}, ${关注页最常访问仅显示直播}, ${隐藏我的页创作中心}, ${隐藏我的页开通会员}, ${解锁付费个性装扮}, ${隐藏搜索页热搜}, ${隐藏搜索框热词}, ${隐藏搜索页搜索发现}, ${隐藏搜索结果页游戏推广}, ${隐藏搜索结果页相关搜索}, ${隐藏播放结束页广告}, ${过滤推荐页视频流}, ${过滤推荐页竖屏视频}, ${隐藏直播页顶部轮播图}, ${直播强制最高画质}, ${CDN优化}, ${CDN主机名}}) with tag="bilibili-settings", timeout=30, requires_body=true
+
+[MitM]
+hostname = manga.bilibili.com, api.live.bilibili.com, api.vc.bilibili.com, app.bilibili.com, app.biliapi.net, app.biliapi.com, api.bilibili.com, api.biliapi.net, grpc.biliapi.net, grpc.bilibili.com, api.live.biliapi.net
