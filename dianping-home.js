@@ -2,7 +2,8 @@
 // AES-128-CBC 解密（静态密钥，逆向自 DPScope）→ gzip 解压 → dpobject 手术 → stored-gzip 重压 → 加密回送。
 // - dphomepage/homeframe.bin：删除根部「秒杀权益/签到入口」对象（picasso=pexus-seckill-benefits），即右上角签到/金币入口；
 //   并按 [Argument] 开关过滤顶部频道列表 sceneTabList（字段 0x39b6，按 bizType 识别：
-//   home=城市频道如上海、hottopic=热点、nearby_2=附近、newfollow=关注），开关默认关=保留；
+//   home=城市频道如上海、hottopic=热点、nearby_2=附近、newfollow=关注、pocketlist=口袋专辑）；
+//   2027-01-01 起热点/附近/口袋专辑三个开关默认开=隐藏（用户点名去掉），城市/关注默认保留；
 //   过滤后为空时兜底保留城市频道（无则保留第一项），因 App 把空 sceneTabList 判 invalid 并丢弃整份响应。
 // - dphomepage/indexmodules.bin：从运营位数组中摘除 HomeOperationIconSectionNew 组件，即金刚区下方「点评榜单 / 免费试」两张卡；
 //   并按 [Argument] 开关过滤金刚区功能入口（根字段 0xc149 内 0x9558 数组，按标题字段 0x7ab8 识别），
@@ -182,7 +183,7 @@ function parseValue(buf, st) {
   else if (type === 0x42) { var len = u32(); node.dataStart = st.p; node.dataLen = len; st.p += len; }
   else if (type === 0x44) { st.p += 8; }
   else if (type === 0x49) { st.p += 4; }
-  else if (type === 0x4a) { st.p += 8; }
+  else if (type === 0x4a || type === 0x4c) { st.p += 8; }
   else if (type === 0x46 || type === 0x54 || type === 0x4e) { }
   else if (type === 0x4f || type === 0x51) {
     node.schema = (type === 0x4f) ? u16() : u32(); node.fields = [];
@@ -296,8 +297,8 @@ var HIDE_TAB = {};
 (function parseTabArgs() {
   var reqUrl = (typeof $request !== 'undefined' && $request && $request.url) || '';
   if (typeof $argument !== 'undefined' && Array.isArray($argument) && reqUrl.indexOf('homeframe') === -1) return;
-  var names = ['hide_tab_city', 'hide_tab_hottopic', 'hide_tab_nearby', 'hide_tab_follow'];
-  var biz = { hide_tab_city: 'home', hide_tab_hottopic: 'hottopic', hide_tab_nearby: 'nearby_2', hide_tab_follow: 'newfollow' };
+  var names = ['hide_tab_city', 'hide_tab_hottopic', 'hide_tab_nearby', 'hide_tab_follow', 'hide_tab_pocket'];
+  var biz = { hide_tab_city: 'home', hide_tab_hottopic: 'hottopic', hide_tab_nearby: 'nearby_2', hide_tab_follow: 'newfollow', hide_tab_pocket: 'pocketlist' };
   if (typeof $argument === 'undefined' || $argument === null) return;
   for (var i = 0; i < names.length; i++) {
     var v = Array.isArray($argument) ? $argument[i] : $argument[names[i]];
